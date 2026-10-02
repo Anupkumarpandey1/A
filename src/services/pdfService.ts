@@ -1,7 +1,6 @@
-
 // This service handles PDF extraction and processing
 
-import { GEMINI_API_KEY, GEMINI_API_URL } from "./api";
+import { callGeminiAPI, safeParseJSON } from "./api";
 
 export interface PDFContent {
   text: string;
@@ -24,9 +23,6 @@ export const extractPDFContent = async (file: File): Promise<PDFContent> => {
     reader.onload = async (event) => {
       try {
         const content = event.target?.result as string;
-        
-        // In a real app, you would use a PDF parsing library
-        // For now, we'll return the file name and a placeholder
         resolve({
           text: `Content extracted from ${file.name}. In a real implementation, this would contain the actual text content of the PDF document.`,
           title: file.name.split('.')[0] || 'Uploaded Document'
@@ -52,9 +48,6 @@ export const extractDocContent = async (file: File): Promise<PDFContent> => {
     reader.onload = async (event) => {
       try {
         const content = event.target?.result as string;
-        
-        // In a real app, you would use a document parsing library
-        // For now, we'll return the file name and a placeholder
         resolve({
           text: `Content extracted from ${file.name}. In a real implementation, this would contain the actual text content of the document.`,
           title: file.name.split('.')[0] || 'Uploaded Document'
@@ -75,7 +68,6 @@ export const extractDocContent = async (file: File): Promise<PDFContent> => {
 // Function to handle pdfUrl when it's a string URL
 export const extractPDFContentFromUrl = async (pdfUrl: string): Promise<PDFContent> => {
   try {
-    // In a real implementation, you would fetch the PDF and extract its content
     return {
       text: `Content extracted from URL: ${pdfUrl}. In a real implementation, this would contain the actual text content of the PDF document.`,
       title: pdfUrl.split('/').pop()?.split('.')[0] || 'Downloaded Document'
@@ -90,54 +82,23 @@ export const extractKeywordsAndCorrelations = async (text: string): Promise<Keyw
   try {
     console.log("Sending document text to Gemini API for keyword extraction");
     
-    const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: `Analyze the following document text and extract:
-                1. A list of key terms or concepts (maximum 15)
-                2. A list of relationships between these terms (how they connect or relate to each other)
+    const prompt = `Analyze the following document text and extract:
+1. A list of key terms or concepts (maximum 15)
+2. A list of relationships between these terms (how they connect or relate to each other)
 
-                Format your response as a JSON object with two properties:
-                - "keywords": an array of strings containing the key terms
-                - "correlations": an array of objects with properties "source" (a keyword), "target" (another keyword), and "relationship" (a brief description of how they relate)
+Format your response as a JSON object with two properties:
+- "keywords": an array of strings containing the key terms
+- "correlations": an array of objects with properties "source" (a keyword), "target" (another keyword), and "relationship" (a brief description of how they relate)
 
-                Document text:
-                ${text}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 1024,
-        },
-      }),
+Document text:
+${text}`;
+
+    const generatedText = await callGeminiAPI(prompt);
+    
+    const keywordData = safeParseJSON<KeywordCorrelation>(generatedText, {
+      keywords: [],
+      correlations: []
     });
-
-    if (!response.ok) {
-      throw new Error(`Failed to analyze document: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    const generatedText = data.candidates[0].content.parts[0].text;
-    
-    // Extract the JSON from the response
-    const jsonMatch = generatedText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error("Could not extract JSON from API response");
-    }
-    
-    const jsonStr = jsonMatch[0];
-    console.log("Extracted keyword correlation JSON:", jsonStr);
-    
-    const keywordData = JSON.parse(jsonStr) as KeywordCorrelation;
     
     return {
       keywords: keywordData.keywords || [],

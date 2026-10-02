@@ -78,22 +78,31 @@ const LearningHub = () => {
     setIsLoading(true);
 
     try {
-      await Promise.all([
+      const results = await Promise.allSettled([
         handleGenerateFlashcards(),
         handleGenerateFlowchart(),
         handleGenerateNotes(),
       ]);
-      
-      toast({
-        title: "Generation Complete",
-        description: "All learning materials have been generated successfully!",
-        variant: "default",
-      });
+
+      const anySucceeded = results.some(res => res.status === 'fulfilled');
+      const allSucceeded = results.every(res => res.status === 'fulfilled');
+
+      if (anySucceeded) {
+        toast({
+          title: "Generation Complete",
+          description: allSucceeded 
+            ? "All learning materials have been generated successfully!"
+            : "Learning materials generated successfully!",
+          variant: "default",
+        });
+      } else {
+        throw new Error("All generation requests failed");
+      }
     } catch (error) {
       console.error("Error generating learning materials:", error);
       toast({
         title: "Generation Failed",
-        description: "There was a problem generating some materials. Please try again.",
+        description: "There was a problem generating materials. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -103,18 +112,29 @@ const LearningHub = () => {
 
   const handleGenerateFlashcards = async () => {
     if (!text.trim()) return;
-    
+    setIsLoading(true);
     try {
       const generatedCards = await generateFlashcards(text);
       setFlashcards(generatedCards);
       
       const points = await generateKeyPoints(text);
       setKeyPoints(points);
+
+      toast({
+        title: "Flashcards Created",
+        description: "Flashcards generated successfully!",
+      });
       
       return { flashcards: generatedCards, keyPoints: points };
     } catch (error) {
       console.error("Error generating flashcards:", error);
-      throw error;
+      toast({
+        title: "Flashcard Generation Failed",
+        description: "Could not generate flashcards. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
     }
   };
 

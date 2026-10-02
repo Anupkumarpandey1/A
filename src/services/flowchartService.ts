@@ -1,5 +1,4 @@
-
-import { GEMINI_API_KEY, GEMINI_API_URL } from "./api";
+import { callGeminiAPI, safeParseJSON } from "./api";
 
 export interface FlowchartData {
   id: string;
@@ -12,19 +11,8 @@ export interface FlowchartData {
 export const generateFlowchart = async (text: string): Promise<FlowchartData> => {
   try {
     console.log("Generating flowchart with text:", text.substring(0, 50) + "...");
-    console.log("Using API URL:", GEMINI_API_URL);
     
-    const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: `Generate a Mermaid.js flowchart diagram based on the following content. Focus on creating a hierarchical structure with main topics and subtopics. Format your response with a JSON object containing two fields: "title" - a short descriptive title for the flowchart (max 5 words), and "mermaidCode" - the complete Mermaid.js code for the flowchart.
+    const prompt = `Generate a Mermaid.js flowchart diagram based on the following content. Focus on creating a hierarchical structure with main topics and subtopics. Format your response with a JSON object containing two fields: "title" - a short descriptive title for the flowchart (max 5 words), and "mermaidCode" - the complete Mermaid.js code for the flowchart.
 
 Important guidelines for valid Mermaid.js syntax:
 1. Use "graph TD" (top-down) syntax
@@ -43,33 +31,20 @@ graph TD
     B --> D[Detail 1]
     B --> E[Detail 2]
 
-Content: ${text}`,
-              },
-            ],
-          },
-        ],
-      }),
+Content: ${text}`;
+
+    const generatedText = await callGeminiAPI(prompt);
+    
+    // Parse the JSON safely
+    const flowchartData = safeParseJSON<{ title?: string; mermaidCode?: string }>(generatedText, {
+      title: "Flowchart",
+      mermaidCode: "graph TD\n    A[Main Concept] --> B[Key Details]"
     });
 
-    if (!response.ok) {
-      throw new Error(`Failed to generate flowchart: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    console.log("Received response from Gemini API:", data);
-    
-    const generatedText = data.candidates[0].content.parts[0].text;
-    
-    // Parse the JSON from the response text
-    const jsonStart = generatedText.indexOf('{');
-    const jsonEnd = generatedText.lastIndexOf('}') + 1;
-    const jsonStr = generatedText.substring(jsonStart, jsonEnd);
-    
-    const flowchartData = JSON.parse(jsonStr);
     console.log("Parsed flowchart data:", flowchartData);
     
     // Clean and sanitize the Mermaid code
-    let sanitizedMermaidCode = flowchartData.mermaidCode || "";
+    let sanitizedMermaidCode = flowchartData.mermaidCode || "graph TD\n    A[Topic] --> B[Subtopic]";
     
     // Replace any parentheses with square brackets
     sanitizedMermaidCode = sanitizedMermaidCode
@@ -87,23 +62,17 @@ Content: ${text}`,
     const fixedCode = sanitizedMermaidCode
       .split('\n')
       .map(line => {
-        // Skip empty lines
         if (!line.trim()) return '';
-        
-        // Already using correct syntax
         if (line.includes('[') && line.includes(']')) return line;
         
-        // Fix connection lines
         if (line.includes('-->')) {
           const parts = line.split('-->').map(p => p.trim());
           if (parts.length === 2) {
-            // Add brackets if missing
             const source = parts[0].includes('[') ? parts[0] : `${parts[0]}[${parts[0]}]`;
             const target = parts[1].includes('[') ? parts[1] : `${parts[1]}[${parts[1]}]`;
             return `${source} --> ${target}`;
           }
         }
-        
         return line;
       })
       .filter(line => line.trim())
@@ -118,7 +87,6 @@ Content: ${text}`,
     };
   } catch (error) {
     console.error("Error generating flowchart:", error);
-    // Return a fallback simple flowchart
     return {
       id: `flowchart-${Date.now()}`,
       title: "Simple Fallback Flowchart",

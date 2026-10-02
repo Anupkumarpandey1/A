@@ -1,4 +1,6 @@
 
+@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -170,7 +172,6 @@
 }
 
 /* Handwriting font for downloaded content */
-@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
 
 .handwriting-font {
   font-family: 'Caveat', cursive;

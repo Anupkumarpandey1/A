@@ -1,5 +1,4 @@
-
-import { GEMINI_API_KEY, GEMINI_API_URL } from "./api";
+import { callGeminiAPI } from "./api";
 
 export interface VideoSummary {
   id: string;
@@ -11,35 +10,14 @@ export interface VideoSummary {
 
 export const generateVideoSummary = async (transcript: string): Promise<VideoSummary> => {
   try {
-    const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: `Create a detailed, well-structured summary of the following video transcript. Format your response with clear headings and subheadings. 
-                Include a section called "Key Points" at the end that extracts 5-8 important points from the transcript that would be good for creating flashcards and flowcharts.
-                Transcript: ${transcript}`,
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    const prompt = `Create a detailed, well-structured summary of the following video transcript. Format your response with clear headings and subheadings. 
+Include a section called "Key Points" at the end that extracts 5-8 important points from the transcript that would be good for creating flashcards and flowcharts.
+Transcript: ${transcript}`;
 
-    if (!response.ok) {
-      throw new Error("Failed to generate summary");
-    }
+    const generatedText = await callGeminiAPI(prompt);
 
-    const data = await response.json();
-    const generatedText = data.candidates[0].content.parts[0].text;
-    
     // Extract key points from the summary
-    const keyPointsMatch = generatedText.match(/Key Points:([\s\S]*?)(?:\n\n|$)/);
+    const keyPointsMatch = generatedText.match(/Key Points:([\s\S]*?)(?:\n\n|$)/i);
     const keyPointsText = keyPointsMatch ? keyPointsMatch[1].trim() : "";
     const keyPoints = keyPointsText
       .split('\n')

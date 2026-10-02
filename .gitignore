@@ -4,15 +4,19 @@ logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-# Build output (ignored by git, built by Netlify)
+# Build output (ignored by git, built by Netlify/Vercel)
 dist
 # SSR build output
 dist-ssr
 *.local
+
+# Environment variables
+.env
+.env.local
+.env.*.local
 
 # Editor directories and files
 .vscode/*
