@@ -1,4 +1,4 @@
-# 🚀 LearnflowBarracks
+# 🚀 Learnflow Barracks
 
 **AI-powered learning made simple, visual, and interactive.**  
 *Generate flashcards, notes, quizzes, and flowcharts from any content source.*
