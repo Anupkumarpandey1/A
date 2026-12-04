@@ -26,10 +26,11 @@ const getGenAI = () => {
 };
 
 // Candidate models in order of stability and performance (New Interactions API)
+// Based on actual available models from: https://ai.google.dev/gemini-api/docs/models
 const STABLE_GEMINI_MODELS = [
   "gemini-4-hydrogen",
-  "gemini-3.1-flash",
-  "gemini-1.5-flash-latest",
+  "gemini-3.5-flash",
+  "gemini-flash-latest",
 ];
 
 // Helper function for exponential backoff delay
@@ -65,6 +66,20 @@ export const callGeminiAPI = async (prompt: string, maxRetries: number = 3): Pro
       } catch (err: any) {
         lastError = err;
         
+        // Check for 429 Rate Limit errors
+        if (err.message?.includes('429') || err.message?.includes('Rate limit')) {
+          const retryAfter = Math.min(5000 * Math.pow(2, attempt), 30000); // 5s, 10s, 20s (max 30s)
+          console.warn(`Rate limit exceeded for model ${model}. Waiting ${retryAfter}ms before retry... (Attempt ${attempt + 1}/${maxRetries})`);
+          
+          if (attempt < maxRetries - 1) {
+            await delay(retryAfter);
+            continue; // Retry with same model
+          } else {
+            console.warn(`Max retries reached for model ${model}. Trying next model...`);
+            break; // Try next model
+          }
+        }
+        
         // Check for 503 or high demand errors
         if (err.message?.includes('503') || err.message?.includes('high demand') || err.message?.includes('overloaded')) {
           const retryAfter = Math.min(2000 * Math.pow(2, attempt), 10000);
@@ -80,6 +95,12 @@ export const callGeminiAPI = async (prompt: string, maxRetries: number = 3): Pro
         }
         
         console.warn(`Error with model ${model} (attempt ${attempt + 1}):`, err.message);
+        
+        // For other errors (like 404), don't retry - try next model immediately
+        if (err.message?.includes('404')) {
+          console.warn(`Model ${model} not found. Trying next model...`);
+          break;
+        }
         
         // For other errors, retry with backoff
         if (attempt < maxRetries - 1) {
