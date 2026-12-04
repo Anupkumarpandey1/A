@@ -91,18 +91,20 @@ const Flashcards = () => {
     setIsLoading(true);
 
     try {
-      // First, generate key points
+      // Sequential generation (free tier has a low per-minute limit; callGeminiAPI retries on 429)
+      
+      // Step 1: Generate key points
       const extractedKeyPoints = await generateKeyPoints(inputText);
       setKeyPoints(extractedKeyPoints);
       
-      // Then generate flashcards and notes
-      const [flashcardsData, notesData] = await Promise.all([
-        generateFlashcards(inputText),
-        generateNotes(inputText),
-      ]);
-
+      // Step 2: Generate flashcards
+      const flashcardsData = await generateFlashcards(inputText);
       setFlashcards(flashcardsData);
+      
+      // Step 3: Generate notes
+      const notesData = await generateNotes(inputText);
       setNotes(notesData);
+      
       setOutputTab("flashcards");
       
       toast({

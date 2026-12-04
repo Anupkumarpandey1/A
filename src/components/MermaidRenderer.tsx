@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import mermaid from "mermaid";
+import { normalizeMermaid } from "@/lib/mermaidUtils";
 import { Fullscreen, Minimize, Download, ArrowLeft, Move, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
@@ -297,16 +298,7 @@ const MermaidRenderer = ({ chart, className = "", title }: MermaidRendererProps)
         
         console.log("Rendering Mermaid chart:", chart.substring(0, 50) + "...");
         
-        let processedChart = chart.trim();
-        if (!processedChart.startsWith('graph TD') && !processedChart.startsWith('graph TB')) {
-          processedChart = 'graph TD\n' + processedChart;
-        }
-        
-        processedChart = processedChart
-          .replace(/\n\s+\(/g, '[')
-          .replace(/\)\n/g, ']\n')
-          .replace(/\n\s+/g, '\n')
-          .replace(/\([^)]*\)/g, match => match.replace(/\(/g, '[').replace(/\)/g, ']'));
+        const processedChart = normalizeMermaid(chart);
         
         mermaid.render(diagramId, processedChart).then(({ svg }) => {
           if (containerRef.current) {
@@ -356,35 +348,8 @@ const MermaidRenderer = ({ chart, className = "", title }: MermaidRendererProps)
         }).catch(error => {
           console.error("Mermaid rendering error inside promise:", error);
           
-          if (renderAttempts < 3) {
-            setRenderAttempts(prev => prev + 1);
-            
-            const simplifiedChart = `graph TD
-              A[Main Topic] --> B[Subtopic 1]
-              A --> C[Subtopic 2]
-              B --> D[Detail 1]
-              C --> E[Detail 2]`;
-            
-            setTimeout(() => {
-              mermaid.render(diagramId, simplifiedChart).then(({ svg }) => {
-                if (containerRef.current) {
-                  containerRef.current.innerHTML = svg;
-                  
-                  const svgElement = containerRef.current.querySelector("svg");
-                  if (svgElement) {
-                    svgElement.setAttribute("width", "100%");
-                    svgElement.setAttribute("height", "auto");
-                    svgElement.style.maxWidth = "100%";
-                  }
-                }
-              }).catch(fallbackError => {
-                if (containerRef.current) {
-                  containerRef.current.innerHTML = `<div class="p-4 text-red-500 border border-red-300 rounded">Failed to render flowchart: Please try with simpler content</div>`;
-                }
-              });
-            }, 100);
-          } else if (containerRef.current) {
-            containerRef.current.innerHTML = `<div class="p-4 text-red-500 border border-red-300 rounded">Failed to render flowchart: ${error.message}</div>`;
+          if (containerRef.current) {
+            containerRef.current.innerHTML = `<div class="p-4 text-red-500 border border-red-300 rounded">Failed to render flowchart: ${error?.message || "invalid diagram"}</div>`;
           }
         });
       } catch (error) {

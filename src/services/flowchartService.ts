@@ -1,4 +1,5 @@
 import { callGeminiAPI, safeParseJSON } from "./api";
+import { buildMermaidFromGraph, FlowEdge, FlowNode } from "@/lib/mermaidUtils";
 
 export interface FlowchartData {
   id: string;
@@ -8,97 +9,58 @@ export interface FlowchartData {
   createdAt: Date;
 }
 
+interface FlowchartGraph {
+  title?: string;
+  nodes?: FlowNode[];
+  edges?: FlowEdge[];
+}
+
+// Generate a flowchart. The model returns a node/edge graph as JSON and we build
+// the Mermaid code ourselves, so the diagram syntax is always valid.
 export const generateFlowchart = async (text: string): Promise<FlowchartData> => {
-  try {
-    console.log("Generating flowchart with text:", text.substring(0, 50) + "...");
-    
-    const prompt = `Generate a Mermaid.js flowchart diagram based on the following content. Focus on creating a hierarchical structure with main topics and subtopics. Format your response with a JSON object containing two fields: "title" - a short descriptive title for the flowchart (max 5 words), and "mermaidCode" - the complete Mermaid.js code for the flowchart.
+  const prompt = `Turn the following content into a hierarchical concept flowchart.
 
-Important guidelines for valid Mermaid.js syntax:
-1. Use "graph TD" (top-down) syntax
-2. Each node must have a unique ID (like A, B, C or node1, node2)
-3. Node text must be wrapped in square brackets: A[Node text]
-4. Connections must use -- or --> syntax: A --> B
-5. Keep the syntax simple and avoid advanced features
-6. DO NOT use parentheses for node labels, use square brackets
-7. Each relationship must be on its own line
-8. NO line breaks within node text
+Return ONLY a JSON object with this shape:
+{
+  "title": "short title, max 5 words",
+  "nodes": [ { "id": "n1", "label": "Main topic" }, { "id": "n2", "label": "Subtopic" } ],
+  "edges": [ { "from": "n1", "to": "n2", "label": "optional short relation" } ]
+}
 
-Example of CORRECT syntax:
-graph TD
-    A[Main Topic] --> B[Subtopic 1]
-    A --> C[Subtopic 2]
-    B --> D[Detail 1]
-    B --> E[Detail 2]
+Rules:
+- 6 to 14 nodes. One root node for the main topic, then subtopics, then key details.
+- Labels are short phrases (max 6 words), plain text.
+- Every node except the root must be the "to" of at least one edge.
+- Edge labels are optional and at most 3 words.
 
-Content: ${text}`;
+Content:
+${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
-    
-    // Parse the JSON safely
-    const flowchartData = safeParseJSON<{ title?: string; mermaidCode?: string }>(generatedText, {
-      title: "Flowchart",
-      mermaidCode: "graph TD\n    A[Main Concept] --> B[Key Details]"
-    });
+  const generatedText = await callGeminiAPI(prompt, { json: true });
+  const graph = safeParseJSON<FlowchartGraph>(generatedText, {});
 
-    console.log("Parsed flowchart data:", flowchartData);
-    
-    // Clean and sanitize the Mermaid code
-    let sanitizedMermaidCode = flowchartData.mermaidCode || "graph TD\n    A[Topic] --> B[Subtopic]";
-    
-    // Replace any parentheses with square brackets
-    sanitizedMermaidCode = sanitizedMermaidCode
-      .replace(/\(([^)]+)\)/g, '[$1]')       // Replace (text) with [text]
-      .replace(/\n\s+/g, '\n')               // Remove extra whitespace at line beginnings
-      .replace(/\\n/g, ' ')                  // Replace escaped newlines with spaces
-      .trim();
-    
-    // Ensure the diagram starts with graph TD
-    if (!sanitizedMermaidCode.startsWith('graph TD')) {
-      sanitizedMermaidCode = 'graph TD\n' + sanitizedMermaidCode;
-    }
-    
-    // Fix node definitions with parentheses
-    const fixedCode = sanitizedMermaidCode
-      .split('\n')
-      .map(line => {
-        if (!line.trim()) return '';
-        if (line.includes('[') && line.includes(']')) return line;
-        
-        if (line.includes('-->')) {
-          const parts = line.split('-->').map(p => p.trim());
-          if (parts.length === 2) {
-            const source = parts[0].includes('[') ? parts[0] : `${parts[0]}[${parts[0]}]`;
-            const target = parts[1].includes('[') ? parts[1] : `${parts[1]}[${parts[1]}]`;
-            return `${source} --> ${target}`;
-          }
-        }
-        return line;
-      })
-      .filter(line => line.trim())
-      .join('\n');
-    
-    return {
-      id: `flowchart-${Date.now()}`,
-      title: flowchartData.title || "Generated Flowchart",
-      mermaidCode: fixedCode,
-      content: text,
-      createdAt: new Date(),
-    };
-  } catch (error) {
-    console.error("Error generating flowchart:", error);
-    return {
-      id: `flowchart-${Date.now()}`,
-      title: "Simple Fallback Flowchart",
-      mermaidCode: "graph TD\n    A[Main Topic] --> B[Subtopic]\n    B --> C[Details]",
-      content: text,
-      createdAt: new Date(),
-    };
+  const nodes = Array.isArray(graph.nodes)
+    ? graph.nodes.filter(n => n && n.id != null && n.label)
+    : [];
+  const edges = Array.isArray(graph.edges)
+    ? graph.edges.filter(e => e && e.from != null && e.to != null)
+    : [];
+
+  if (nodes.length === 0) {
+    throw new Error("Gemini did not return a usable flowchart. Please try again.");
   }
+
+  return {
+    id: `flowchart-${Date.now()}`,
+    title: graph.title?.trim() || "Concept Flowchart",
+    mermaidCode: buildMermaidFromGraph(nodes, edges),
+    content: text,
+    createdAt: new Date(),
+  };
 };
 
 // Mock database of flowcharts
-let flowcharts: FlowchartData[] = [];
+const flowcharts: FlowchartData[] = [];
 
 // Save a flowchart
 export const saveFlowchart = (flowchart: FlowchartData): FlowchartData => {

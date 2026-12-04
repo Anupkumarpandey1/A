@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/use-toast";
 import { Label } from "@/components/ui/label";
 import MermaidRenderer from "@/components/MermaidRenderer";
-import FlowchartDownload from "@/components/FlowchartDownload";
 import { 
   BookOpen, 
   GitBranch, 
@@ -30,10 +29,10 @@ import {
 } from "@/services/api";
 import { generateFlowchart } from "@/services/flowchartService";
 import { FlashcardItem, NotesItem, FlowchartData } from "@/types/quizTypes";
-import { downloadSummaryAsDocument } from "@/services/summaryService";
+import { downloadStudyGuidePdf } from "@/services/studyGuidePdf";
+import { renderMermaidPng } from "@/lib/mermaidUtils";
 import MediaInput from "@/components/MediaInput";
 import { saveAs } from "file-saver";
-import mermaid from "mermaid";
 
 const LearningHub = () => {
   const [activeTab, setActiveTab] = useState("flashcards");
@@ -46,6 +45,8 @@ const LearningHub = () => {
   const [notes, setNotes] = useState<string[]>([]);
   const [currentCardIndex, setCurrentCardIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [pendingAutoGenerate, setPendingAutoGenerate] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -60,10 +61,18 @@ const LearningHub = () => {
       }
       
       if (location.state.autoGenerate) {
-        handleGenerateAll();
+        // Wait until `text` state has been updated before generating.
+        setPendingAutoGenerate(true);
       }
     }
   }, [location.state]);
+
+  useEffect(() => {
+    if (pendingAutoGenerate && text.trim()) {
+      setPendingAutoGenerate(false);
+      handleGenerateAll();
+    }
+  }, [pendingAutoGenerate, text]);
 
   const handleGenerateAll = async () => {
     if (!text.trim()) {
@@ -77,60 +86,78 @@ const LearningHub = () => {
 
     setIsLoading(true);
 
-    try {
-      const results = await Promise.allSettled([
-        handleGenerateFlashcards(),
-        handleGenerateFlowchart(),
-        handleGenerateNotes(),
-      ]);
+    // Run requests one after another (free tier has a low per-minute limit).
+    // callGeminiAPI already backs off and retries on rate limits.
+    const steps: { name: string; run: () => Promise<unknown> }[] = [
+      { name: "Flashcards", run: generateFlashcardsAndKeyPoints },
+      { name: "Flowchart", run: generateFlowchartOnly },
+      { name: "Notes", run: handleGenerateNotes },
+    ];
+    const failures: string[] = [];
+    let lastErrorMessage = "";
 
-      const anySucceeded = results.some(res => res.status === 'fulfilled');
-      const allSucceeded = results.every(res => res.status === 'fulfilled');
-
-      if (anySucceeded) {
-        toast({
-          title: "Generation Complete",
-          description: allSucceeded 
-            ? "All learning materials have been generated successfully!"
-            : "Learning materials generated successfully!",
-          variant: "default",
-        });
-      } else {
-        throw new Error("All generation requests failed");
+    for (const step of steps) {
+      try {
+        await step.run();
+      } catch (error: any) {
+        console.error(`${step.name} error:`, error);
+        failures.push(step.name);
+        lastErrorMessage = error?.message || "";
       }
-    } catch (error) {
-      console.error("Error generating learning materials:", error);
+    }
+
+    setIsLoading(false);
+
+    const successCount = steps.length - failures.length;
+    if (successCount === 0) {
       toast({
         title: "Generation Failed",
-        description: "There was a problem generating materials. Please try again.",
+        description: lastErrorMessage || "There was a problem generating materials. Please try again.",
         variant: "destructive",
       });
-    } finally {
-      setIsLoading(false);
+    } else {
+      toast({
+        title: "Generation Complete",
+        description: failures.length === 0
+          ? "All learning materials generated successfully!"
+          : `${successCount}/${steps.length} generated. Failed: ${failures.join(", ")}. ${lastErrorMessage}`,
+      });
     }
+  };
+
+  // Flashcards + key points (throws on failure)
+  const generateFlashcardsAndKeyPoints = async () => {
+    const generatedCards = await generateFlashcards(text);
+    setFlashcards(generatedCards);
+    setCurrentCardIndex(0);
+    setIsFlipped(false);
+
+    const points = await generateKeyPoints(text);
+    setKeyPoints(points);
+    return { flashcards: generatedCards, keyPoints: points };
+  };
+
+  // Flowchart only (throws on failure)
+  const generateFlowchartOnly = async () => {
+    const generatedFlowchart = await generateFlowchart(text);
+    setFlowchart(generatedFlowchart);
+    return generatedFlowchart;
   };
 
   const handleGenerateFlashcards = async () => {
     if (!text.trim()) return;
     setIsLoading(true);
     try {
-      const generatedCards = await generateFlashcards(text);
-      setFlashcards(generatedCards);
-      
-      const points = await generateKeyPoints(text);
-      setKeyPoints(points);
-
+      await generateFlashcardsAndKeyPoints();
       toast({
         title: "Flashcards Created",
         description: "Flashcards generated successfully!",
       });
-      
-      return { flashcards: generatedCards, keyPoints: points };
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error generating flashcards:", error);
       toast({
         title: "Flashcard Generation Failed",
-        description: "Could not generate flashcards. Please try again.",
+        description: error?.message || "Could not generate flashcards. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -140,77 +167,22 @@ const LearningHub = () => {
 
   const handleGenerateFlowchart = async () => {
     if (!text.trim()) return;
-    
+    setIsLoading(true);
     try {
-      console.log("Starting flowchart generation...");
-      const generatedFlowchart = await generateFlowchart(text);
-      console.log("Flowchart generated:", generatedFlowchart);
-      
-      // Sanitize and format the Mermaid code
-      let cleanMermaidCode = generatedFlowchart.mermaidCode.trim();
-      
-      // Ensure it starts with graph TD
-      if (!cleanMermaidCode.startsWith('graph TD')) {
-        cleanMermaidCode = `graph TD\n${cleanMermaidCode}`;
-      }
-      
-      // Replace parentheses with square brackets for nodes
-      cleanMermaidCode = cleanMermaidCode
-        .replace(/\(([^)]+)\)/g, '[$1]')
-        .replace(/\n\s+/g, '\n')
-        .trim();
-      
-      // Simplify if too complex
-      const nodeCount = (cleanMermaidCode.match(/-->/g) || []).length;
-      if (nodeCount > 15) {
-        console.log("Simplifying complex flowchart with", nodeCount, "connections");
-        const lines = cleanMermaidCode.split('\n').slice(0, 16);
-        cleanMermaidCode = lines.join('\n');
-      }
-      
-      // Create updated flowchart object
-      const updatedFlowchart = {
-        ...generatedFlowchart,
-        mermaidCode: cleanMermaidCode
-      };
-      
-      setFlowchart(updatedFlowchart);
-      
-      // Force re-render of flowchart
-      setTimeout(() => {
-        if (flowchartRef.current) {
-          const div = flowchartRef.current;
-          const currentDisplay = div.style.display;
-          div.style.display = 'none';
-          void div.offsetHeight;
-          div.style.display = currentDisplay;
-        }
-      }, 100);
-      
-      return updatedFlowchart;
-    } catch (error) {
+      await generateFlowchartOnly();
+      toast({
+        title: "Flowchart Created",
+        description: "Your flowchart is ready.",
+      });
+    } catch (error: any) {
       console.error("Error generating flowchart:", error);
       toast({
-        title: "Flowchart Generation Error",
-        description: "There was a problem creating the flowchart. Trying again with simpler content.",
+        title: "Flowchart Generation Failed",
+        description: error?.message || "There was a problem creating the flowchart. Please try again.",
         variant: "destructive",
       });
-      
-      // Create a simple fallback flowchart
-      const fallbackFlowchart = {
-        id: `flowchart-${Date.now()}`,
-        title: "Simplified Flowchart",
-        mermaidCode: `graph TD
-          A[Main Topic] --> B[Subtopic 1]
-          A --> C[Subtopic 2]
-          B --> D[Detail 1]
-          C --> E[Detail 2]`,
-        content: text,
-        createdAt: new Date(),
-      };
-      
-      setFlowchart(fallbackFlowchart);
-      return fallbackFlowchart;
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -229,7 +201,7 @@ const LearningHub = () => {
           if (generatedNotes.length === 0) {
             processedNotes = [];
           } else if (typeof generatedNotes[0] === 'string') {
-            processedNotes = generatedNotes as string[];
+            processedNotes = generatedNotes as unknown as string[];
           } else if (typeof generatedNotes[0] === 'object' && generatedNotes[0] !== null) {
             // Cast to unknown first, then to NotesItem[]
             const notesItems = generatedNotes as unknown as NotesItem[];
@@ -467,82 +439,27 @@ const LearningHub = () => {
     });
   };
 
-  const downloadFlowchartImage = () => {
-    if (!flowchartRef.current || !flowchart) return;
-    
-    const svgElement = flowchartRef.current.querySelector("svg");
-    if (!svgElement) {
+  const downloadFlowchartImage = async () => {
+    if (!flowchart) return;
+    try {
+      const png = await renderMermaidPng(flowchart.mermaidCode);
+      const blob = await (await fetch(png.dataUrl)).blob();
+      saveAs(blob, `${(flowchart.title || "flowchart").replace(/[^a-zA-Z0-9]+/g, "_")}.png`);
+      toast({
+        title: "Flowchart Downloaded",
+        description: "Your flowchart has been downloaded as PNG.",
+      });
+    } catch (error) {
+      console.error("Error downloading flowchart:", error);
       toast({
         title: "Download Failed",
-        description: "Could not find the flowchart to download.",
+        description: "Could not render the flowchart image.",
         variant: "destructive",
       });
-      return;
-    }
-    
-    const svgCopy = svgElement.cloneNode(true) as SVGElement;
-    svgCopy.setAttribute("width", "1200");
-    svgCopy.setAttribute("height", "800");
-    
-    const svgString = new XMLSerializer().serializeToString(svgCopy);
-    const blob = new Blob([svgString], { type: "image/svg+xml" });
-    
-    return { blob, svgString };
-  };
-
-  const getFlowchartSvgDataUrl = () => {
-    if (!flowchart) return null;
-    // Use mermaid.render to generate SVG from code
-    let svgString = "";
-    let diagramId = `download-mermaid-diagram-${Date.now()}`;
-    try {
-      mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "loose", flowchart: { useMaxWidth: true, htmlLabels: true } });
-      // Synchronous rendering is not available, so use a Promise and block with then (since this is only for download)
-      mermaid.render(diagramId, flowchart.mermaidCode.trim().startsWith('graph') ? flowchart.mermaidCode : 'graph TD\n' + flowchart.mermaidCode, (svg) => {
-        svgString = svg;
-      });
-      if (!svgString) return null;
-      // Add width/height and styles for Word compatibility
-      const svgDoc = new DOMParser().parseFromString(svgString, "image/svg+xml");
-      const svgElem = svgDoc.querySelector("svg");
-      if (svgElem) {
-        svgElem.setAttribute("width", "800");
-        svgElem.setAttribute("height", "600");
-        svgElem.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-        // Add custom styles
-        const style = svgDoc.createElementNS("http://www.w3.org/2000/svg", "style");
-        style.textContent = `
-          .node rect, .node circle, .node ellipse, .node polygon, .cluster rect {
-            fill: #f0f9ff;
-            stroke: #93c5fd;
-            stroke-width: 1px;
-          }
-          .node.clickable {
-            cursor: pointer;
-          }
-          .arrowheadPath {
-            fill: #3b82f6;
-          }
-          .edgePath .path {
-            stroke: #3b82f6;
-            stroke-width: 2px;
-          }
-          .flowchart-label text {
-            fill: #1e40af;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-          }
-        `;
-        svgElem.appendChild(style);
-        svgString = new XMLSerializer().serializeToString(svgElem);
-      }
-      const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
-      return dataUrl;
-    } catch (err) {
-      return null;
     }
   };
 
-  const downloadAllContent = () => {
+  const downloadAllContent = async () => {
     if (!flashcards.length && !keyPoints.length && !notes.length && !flowchart) {
       toast({
         title: "No Content to Download",
@@ -551,173 +468,36 @@ const LearningHub = () => {
       });
       return;
     }
-    
-    const fileTitle = title || "LearnFlow Complete Study Guide";
-    
-    let htmlContent = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${fileTitle}</title>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
-        body { 
-          font-family: 'Caveat', cursive;
-          margin: 40px;
-          font-size: 20px;
-          line-height: 1.6;
-        }
-        h1 { color: #3b82f6; margin-bottom: 20px; font-size: 36px; text-align: center; }
-        h2 { color: #60a5fa; margin-top: 40px; font-size: 28px; border-bottom: 1px solid #bfdbfe; padding-bottom: 10px; }
-        .flashcard { 
-          border: 2px solid #93c5fd; 
-          padding: 20px; 
-          margin-bottom: 20px; 
-          border-radius: 10px;
-          page-break-inside: avoid;
-          background-color: #f0f9ff;
-        }
-        .question { font-weight: bold; margin-bottom: 10px; color: #1e40af; }
-        .answer { margin-top: 10px; }
-        ul { padding-left: 30px; }
-        li { 
-          margin-bottom: 15px; 
-          color: #1e40af;
-          list-style-type: circle;
-        }
-        p { 
-          margin-bottom: 15px; 
-          color: #1e40af;
-        }
-        .flowchart-container {
-          margin: 20px 0;
-          text-align: center;
-          page-break-before: always;
-          page-break-after: always;
-        }
-        .flowchart-image {
-          max-width: 100%;
-          height: auto;
-          border: 2px solid #93c5fd;
-          border-radius: 10px;
-          margin-bottom: 15px;
-        }
-        .footer {
-          text-align: center;
-          margin-top: 50px;
-          font-size: 16px;
-          color: #9ca3af;
-        }
-        .page-break {
-          page-break-before: always;
-        }
-      </style>
-    </head>
-    <body>
-      <h1>${fileTitle}</h1>
-      <p><em>Generated by LearnFlow on ${new Date().toLocaleDateString()}</em></p>
-    `;
-    
-    if (flowchart) {
-      const flowchartDataUrl = getFlowchartSvgDataUrl();
-      
-      if (flowchartDataUrl) {
-        htmlContent += `
-        <h2>Visual Concept Map</h2>
-        <div class="flowchart-container" style="text-align:center;">
-          <img class="flowchart-image" src="${flowchartDataUrl}" alt="${flowchart.title}" style="display:block;margin:0 auto;max-width:90%;height:auto;border:2px solid #93c5fd;border-radius:10px;" />
-          <p><em>${flowchart.title}</em></p>
-        </div>
-        <div class="page-break"></div>
-        `;
-      } else {
-        htmlContent += `
-        <h2>Visual Concept Map</h2>
-        <div class="flowchart-container">
-          <p style="color: #6b7280; font-style: italic; padding: 20px; border: 1px dashed #93c5fd; border-radius: 10px; text-align: center;">
-            Flowchart image could not be embedded. Please download the SVG separately.
-          </p>
-        </div>
-        <div class="page-break"></div>
-        `;
-      }
-    }
-    
-    if (keyPoints.length > 0) {
-      htmlContent += `
-      <h2>Key Points</h2>
-      <ul>
-      `;
-      
-      keyPoints.forEach(point => {
-        htmlContent += `<li>${point}</li>`;
+
+    setIsExporting(true);
+    try {
+      const warnings = await downloadStudyGuidePdf({
+        title: title || "LearnFlow Complete Study Guide",
+        flowchart,
+        keyPoints,
+        notes,
+        flashcards,
       });
-      
-      htmlContent += `
-      </ul>
-      <div class="page-break"></div>
-      `;
-    }
-    
-    if (notes.length > 0) {
-      htmlContent += `
-      <h2>Detailed Notes</h2>
-      `;
-      
-      notes.forEach(note => {
-        htmlContent += `<p>${note}</p>`;
+
+      toast({
+        title: "Complete Study Guide Downloaded",
+        description: warnings.length
+          ? warnings.join(" ")
+          : flowchart
+            ? "PDF with flowchart, key points, notes and flashcards downloaded."
+            : "PDF downloaded. Generate a flowchart to include it in the PDF.",
+        variant: warnings.length ? "destructive" : "default",
       });
-      
-      htmlContent += `<div class="page-break"></div>`;
-    }
-    
-    if (flashcards.length > 0) {
-      htmlContent += `
-      <h2>Flashcards</h2>
-      `;
-      
-      flashcards.forEach((card, index) => {
-        htmlContent += `
-        <div class="flashcard">
-          <div class="question">Q${index + 1}: ${card.question}</div>
-          <div class="answer">A: ${card.answer}</div>
-        </div>
-        `;
+    } catch (error) {
+      console.error("Error creating PDF:", error);
+      toast({
+        title: "Download Failed",
+        description: "Could not create the PDF. Please try again.",
+        variant: "destructive",
       });
+    } finally {
+      setIsExporting(false);
     }
-    
-    htmlContent += `
-      <div class="footer">
-        Created with LearnFlow - Your interactive learning assistant
-      </div>
-    </body>
-    </html>
-    `;
-    
-    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-word' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileTitle.replace(/[^a-zA-Z0-9]/g, "_")}_complete.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
-    // If flowchart exists, also download it separately as SVG
-    if (flowchart && flowchartRef.current) {
-      const flowchartResult = downloadFlowchartImage();
-      if (flowchartResult) {
-        const { blob: svgBlob } = flowchartResult;
-        saveAs(svgBlob, `${fileTitle.replace(/[^a-zA-Z0-9]/g, "_")}_flowchart.svg`);
-      }
-    }
-    
-    toast({
-      title: "Complete Study Guide Downloaded",
-      description: "All your learning materials have been downloaded as a document.",
-    });
   };
 
   const enhanceMobileFlowchartView = () => {
@@ -855,10 +635,11 @@ const LearningHub = () => {
                       variant="outline" 
                       size="sm" 
                       onClick={downloadAllContent}
+                      disabled={isExporting}
                       className="text-xs"
                     >
-                      <Package className="h-3 w-3 mr-1" />
-                      Download All
+                      {isExporting ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Package className="h-3 w-3 mr-1" />}
+                      Download All (PDF)
                     </Button>
                   </div>
                   
@@ -1006,10 +787,11 @@ const LearningHub = () => {
                       variant="outline" 
                       size="sm" 
                       onClick={downloadAllContent}
+                      disabled={isExporting}
                       className="text-xs"
                     >
-                      <Package className="h-3 w-3 mr-1" />
-                      Download All
+                      {isExporting ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Package className="h-3 w-3 mr-1" />}
+                      Download All (PDF)
                     </Button>
                   </div>
                   

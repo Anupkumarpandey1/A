@@ -11,108 +11,151 @@ import {
   QuizSession,
   Participant
 } from '@/types/quizTypes';
-import { GoogleGenAI } from "@google/genai";
+// Gemini Interactions API (REST). We call it with fetch instead of the
+// @google/genai SDK because the SDK's interactions client swallows HTTP error
+// bodies ("Unexpected HTTP client error: TypeError: unusable"), which made it
+// impossible to tell an invalid key from a rate limit or an exhausted daily quota.
+const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 
-// Initialize GoogleGenAI client with new Interactions API
-let genAI: GoogleGenAI | null = null;
-
-const getGenAI = () => {
-  if (!genAI && GEMINI_API_KEY) {
-    genAI = new GoogleGenAI({
-      apiKey: GEMINI_API_KEY,
-    });
-  }
-  return genAI;
-};
-
-// Candidate models in order of stability and performance (New Interactions API)
-// Based on actual available models from: https://ai.google.dev/gemini-api/docs/models
-const STABLE_GEMINI_MODELS = [
-  "gemini-4-hydrogen",
+// Candidate models, tried in order. Each model has its own free-tier daily quota,
+// so when one is exhausted we fall through to the next. Flash-lite first: it is
+// ~8x faster than gemini-3.5-flash (≈6s vs ≈50s) and plenty for these tasks.
+const GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-flash-lite-latest",
   "gemini-3.5-flash",
-  "gemini-flash-latest",
+  "gemini-4-hydrogen",
 ];
 
-// Helper function for exponential backoff delay
+// Models whose daily quota ran out during this session — skipped until reload.
+const exhaustedModels = new Set<string>();
+
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-// Helper to make resilient Gemini API calls with new Interactions API
-export const callGeminiAPI = async (prompt: string, maxRetries: number = 3): Promise<string> => {
-  const ai = getGenAI();
-  
-  if (!ai) {
+class GeminiHttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+    this.name = "GeminiHttpError";
+  }
+}
+
+// Pull the model's text out of an interaction response.
+const extractOutputText = (data: any): string => {
+  if (typeof data?.output_text === "string" && data.output_text) return data.output_text;
+  const steps: any[] = Array.isArray(data?.steps) ? data.steps : [];
+  return steps
+    .filter(step => step?.type === "model_output")
+    .flatMap(step => (Array.isArray(step.content) ? step.content : []))
+    .filter(block => block?.type === "text" && typeof block.text === "string")
+    .map(block => block.text)
+    .join("")
+    .trim();
+};
+
+const createInteraction = async (model: string, prompt: string, json: boolean): Promise<string> => {
+  const body: Record<string, unknown> = { model, input: prompt };
+  if (json) {
+    body.response_format = { type: "text", mime_type: "application/json" };
+  }
+
+  const res = await fetch(GEMINI_INTERACTIONS_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": GEMINI_API_KEY,
+    },
+    body: JSON.stringify(body),
+  });
+
+  const raw = await res.text();
+  let data: any = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { /* non-JSON body */ }
+
+  if (!res.ok) {
+    const message = data?.error?.message || raw || res.statusText;
+    throw new GeminiHttpError(res.status, message);
+  }
+
+  if (data?.status === "failed") {
+    throw new GeminiHttpError(500, JSON.stringify(data.errors || "Interaction failed"));
+  }
+
+  return extractOutputText(data);
+};
+
+const isDailyQuotaError = (err: GeminiHttpError) =>
+  err.status === 429 && /per day|daily|quota/i.test(err.message);
+
+// Resilient Gemini call: falls back across models, retries transient errors.
+export const callGeminiAPI = async (
+  prompt: string,
+  options: { json?: boolean; maxRetries?: number } = {}
+): Promise<string> => {
+  const { json = false, maxRetries = 3 } = options;
+
+  if (!GEMINI_API_KEY) {
     throw new Error("Gemini API key not configured. Please add VITE_GEMINI_API_KEY to your .env file");
   }
 
-  let lastError: any = null;
+  let lastError: Error | null = null;
+  const models = GEMINI_MODELS.filter(m => !exhaustedModels.has(m));
 
-  for (const model of STABLE_GEMINI_MODELS) {
+  for (const model of models) {
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
-        const interaction = await ai.interactions.create({
-          model,
-          input: prompt,
-        });
-
-        // Check if we got valid output
-        if (interaction.output_text) {
-          return interaction.output_text;
-        }
-
+        const text = await createInteraction(model, prompt, json);
+        if (text) return text;
         lastError = new Error(`Model ${model} returned no output`);
-        console.warn(`Model ${model} warning: No output returned`);
-        break; // Try next model
-        
+        break; // try next model
       } catch (err: any) {
         lastError = err;
-        
-        // Check for 429 Rate Limit errors
-        if (err.message?.includes('429') || err.message?.includes('Rate limit')) {
-          const retryAfter = Math.min(5000 * Math.pow(2, attempt), 30000); // 5s, 10s, 20s (max 30s)
-          console.warn(`Rate limit exceeded for model ${model}. Waiting ${retryAfter}ms before retry... (Attempt ${attempt + 1}/${maxRetries})`);
-          
-          if (attempt < maxRetries - 1) {
-            await delay(retryAfter);
-            continue; // Retry with same model
-          } else {
-            console.warn(`Max retries reached for model ${model}. Trying next model...`);
-            break; // Try next model
-          }
+        const status = err instanceof GeminiHttpError ? err.status : 0;
+
+        // Bad / unauthorized key: no model will work, stop immediately.
+        if (status === 401 || status === 403) {
+          throw new Error(`Gemini API key was rejected (${status}). Check VITE_GEMINI_API_KEY in your .env file. ${err.message}`);
         }
-        
-        // Check for 503 or high demand errors
-        if (err.message?.includes('503') || err.message?.includes('high demand') || err.message?.includes('overloaded')) {
-          const retryAfter = Math.min(2000 * Math.pow(2, attempt), 10000);
-          console.warn(`Model ${model} experiencing high demand. Retrying in ${retryAfter}ms... (Attempt ${attempt + 1}/${maxRetries})`);
-          
-          if (attempt < maxRetries - 1) {
-            await delay(retryAfter);
-            continue; // Retry with same model
-          } else {
-            console.warn(`Max retries reached for model ${model}. Trying next model...`);
-            break; // Try next model
-          }
-        }
-        
-        console.warn(`Error with model ${model} (attempt ${attempt + 1}):`, err.message);
-        
-        // For other errors (like 404), don't retry - try next model immediately
-        if (err.message?.includes('404')) {
-          console.warn(`Model ${model} not found. Trying next model...`);
+
+        // Daily free-tier quota used up for this model: move on without retrying.
+        if (isDailyQuotaError(err)) {
+          console.warn(`Daily quota exhausted for ${model}, trying next model.`);
+          exhaustedModels.add(model);
           break;
         }
-        
-        // For other errors, retry with backoff
+
+        // Model missing / retired / bad request for this model: move on.
+        if (status === 400 || status === 404) {
+          console.warn(`Model ${model} unavailable (${status}): ${err.message}`);
+          break;
+        }
+
+        // Model overloaded: one quick retry, then try another model.
+        if ((status === 503 || status === 500) && attempt >= 1) {
+          console.warn(`Model ${model} overloaded (${status}), trying next model.`);
+          break;
+        }
+
+        // Per-minute rate limit, overload, network error: back off and retry.
         if (attempt < maxRetries - 1) {
-          const retryAfter = Math.min(1000 * Math.pow(2, attempt), 5000);
-          await delay(retryAfter);
+          const wait = status === 429
+            ? Math.min(5000 * Math.pow(2, attempt), 20000)
+            : Math.min(1500 * Math.pow(2, attempt), 8000);
+          console.warn(`Gemini ${model} error (${status || "network"}), retrying in ${wait}ms: ${err.message}`);
+          await delay(wait);
         }
       }
     }
   }
 
+  if (models.length === 0 || (lastError && isDailyQuotaErrorLike(lastError))) {
+    throw new Error("Gemini free-tier daily quota is used up for all models. Try again tomorrow or use another API key.");
+  }
   throw lastError || new Error("Failed to communicate with Gemini API across all candidate models.");
 };
+
+const isDailyQuotaErrorLike = (err: Error) =>
+  err instanceof GeminiHttpError && isDailyQuotaError(err);
 
 // Helper to safely extract and parse JSON from AI responses
 export const safeParseJSON = <T>(text: string, fallback: T): T => {
@@ -165,7 +208,7 @@ Format your response as a JSON array of objects, where each object has these pro
 
 Keep questions clear and focused. Content: ${text}`;
 
-  const generatedText = await callGeminiAPI(prompt);
+  const generatedText = await callGeminiAPI(prompt, { json: true });
   const questions = safeParseJSON<any[]>(generatedText, []);
 
   if (Array.isArray(questions) && questions.length > 0) {
@@ -185,7 +228,7 @@ Keep questions clear and focused. Content: ${text}`;
 export const generateFlashcards = async (text: string): Promise<FlashcardItem[]> => {
   const prompt = `Generate 5-10 flashcards based on the following content. Extract the most important concepts and key points. Format your response as a JSON array of objects with "question" (or "front") and "answer" (or "back") keys. Keep questions focused and concise. Text: ${text}`;
 
-  const generatedText = await callGeminiAPI(prompt);
+  const generatedText = await callGeminiAPI(prompt, { json: true });
   const flashcards = safeParseJSON<any[]>(generatedText, []);
 
   if (Array.isArray(flashcards) && flashcards.length > 0) {
@@ -203,7 +246,7 @@ export const generateFlashcards = async (text: string): Promise<FlashcardItem[]>
 export const generateNotes = async (text: string): Promise<NotesItem[]> => {
   const prompt = `Create concise summary notes based on the following content. Format your response as a JSON array of objects with "title" and "content" keys. Break down the content into 3-5 main topics or concepts. Text: ${text}`;
 
-  const generatedText = await callGeminiAPI(prompt);
+  const generatedText = await callGeminiAPI(prompt, { json: true });
   const notes = safeParseJSON<any[]>(generatedText, []);
 
   if (Array.isArray(notes) && notes.length > 0) {
@@ -221,7 +264,7 @@ export const generateNotes = async (text: string): Promise<NotesItem[]> => {
 export const generateKeyPoints = async (text: string): Promise<string[]> => {
   const prompt = `Extract 5-8 key points from the following content. Format your response as a JSON array of strings. Text: ${text}`;
 
-  const generatedText = await callGeminiAPI(prompt);
+  const generatedText = await callGeminiAPI(prompt, { json: true });
   const points = safeParseJSON<string[]>(generatedText, []);
 
   if (Array.isArray(points) && points.length > 0) {

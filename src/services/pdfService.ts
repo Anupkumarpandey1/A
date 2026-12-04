@@ -1,5 +1,6 @@
 // This service handles PDF extraction and processing
 
+import { buildMermaidFromGraph } from "@/lib/mermaidUtils";
 import { callGeminiAPI, safeParseJSON } from "./api";
 
 export interface PDFContent {
@@ -93,7 +94,7 @@ Format your response as a JSON object with two properties:
 Document text:
 ${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
+    const generatedText = await callGeminiAPI(prompt, { json: true });
     
     const keywordData = safeParseJSON<KeywordCorrelation>(generatedText, {
       keywords: [],
@@ -122,39 +123,16 @@ export const generateMermaidFromKeywords = async (
       return "graph TD\n  A[No keywords found] --> B[Please try with more content]";
     }
     
-    // Start building the Mermaid flowchart
-    let mermaidCode = "graph TD\n";
-    
-    // Create a mapping for nodes (convert spaces to underscores for node IDs)
-    const nodeMap = new Map();
-    keywordData.keywords.forEach((keyword, index) => {
-      const nodeId = `node${index}`;
-      nodeMap.set(keyword, nodeId);
-      mermaidCode += `  ${nodeId}[${keyword}]\n`;
-    });
-    
-    // Add the relationships
-    if (keywordData.correlations && keywordData.correlations.length > 0) {
-      keywordData.correlations.forEach((correlation) => {
-        const sourceId = nodeMap.get(correlation.source);
-        const targetId = nodeMap.get(correlation.target);
-        
-        if (sourceId && targetId) {
-          mermaidCode += `  ${sourceId} --> |${correlation.relationship}| ${targetId}\n`;
-        }
-      });
-    } else {
-      // If no correlations provided, create some basic connections between adjacent keywords
-      for (let i = 0; i < keywordData.keywords.length - 1; i++) {
-        const sourceId = nodeMap.get(keywordData.keywords[i]);
-        const targetId = nodeMap.get(keywordData.keywords[i + 1]);
-        
-        if (sourceId && targetId) {
-          mermaidCode += `  ${sourceId} --> ${targetId}\n`;
-        }
-      }
+    const nodes = keywordData.keywords.map((keyword, index) => ({ id: `k${index}`, label: keyword }));
+    const idFor = new Map(keywordData.keywords.map((keyword, index) => [keyword, `k${index}`]));
+    let edges = (keywordData.correlations || [])
+      .filter(c => idFor.has(c.source) && idFor.has(c.target))
+      .map(c => ({ from: idFor.get(c.source)!, to: idFor.get(c.target)!, label: c.relationship }));
+    if (edges.length === 0) {
+      // No correlations: chain adjacent keywords
+      edges = nodes.slice(1).map((node, i) => ({ from: nodes[i].id, to: node.id, label: "" }));
     }
-    
+    const mermaidCode = buildMermaidFromGraph(nodes, edges);
     return mermaidCode;
   } catch (error) {
     console.error("Error generating Mermaid flowchart:", error);

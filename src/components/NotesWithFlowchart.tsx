@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
@@ -6,8 +6,9 @@ import { Download, FileText, GitBranch, Loader2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
-import mermaid from "mermaid";
-import { GoogleGenAI } from "@google/genai";
+import MermaidRenderer from "@/components/MermaidRenderer";
+import { generateFlowchart as generateFlowchartData } from "@/services/flowchartService";
+import { renderMermaidPng } from "@/lib/mermaidUtils";
 
 interface NotesWithFlowchartProps {
   content: string;
@@ -19,100 +20,12 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
   const [isGenerating, setIsGenerating] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const notesRef = useRef<HTMLDivElement>(null);
-  const flowchartRef = useRef<HTMLDivElement>(null);
-
-  // Initialize Mermaid
-  useEffect(() => {
-    mermaid.initialize({
-      startOnLoad: true,
-      theme: "default",
-      securityLevel: "loose",
-      flowchart: {
-        useMaxWidth: true,
-        htmlLabels: true,
-        curve: "basis",
-      },
-    });
-  }, []);
-
-  // Generate flowchart using AI with new Interactions API
+  // Generate flowchart using AI with centralized API service
   const generateFlowchart = async () => {
     setIsGenerating(true);
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      
-      if (!apiKey) {
-        toast({
-          title: "API Key Missing",
-          description: "Please add VITE_GEMINI_API_KEY to your .env file",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      // Initialize Google GenAI client with new Interactions API
-      const ai = new GoogleGenAI({ apiKey });
-
-      const prompt = `Generate a Mermaid flowchart diagram for the following content. Create a clear, hierarchical flowchart that shows the main concepts and their relationships. Use 'flowchart TD' format.
-
-Content:
-${content}
-
-Return ONLY the Mermaid code without markdown code blocks or any other text. Start directly with 'flowchart TD'.`;
-
-      let mermaidCode = "";
-      let retries = 3;
-      
-      // Retry logic with exponential backoff
-      for (let attempt = 0; attempt < retries; attempt++) {
-        try {
-          const interaction = await ai.interactions.create({
-            model: "gemini-4-hydrogen",
-            input: prompt,
-          });
-
-          if (interaction.output_text) {
-            mermaidCode = interaction.output_text
-              .replace(/```mermaid/g, "")
-              .replace(/```/g, "")
-              .trim();
-            break; // Success - exit retry loop
-          }
-        } catch (error: any) {
-          console.warn(`Attempt ${attempt + 1}/${retries} failed:`, error.message);
-          
-          if (attempt < retries - 1) {
-            const waitTime = Math.min(2000 * Math.pow(2, attempt), 10000);
-            console.log(`Retrying in ${waitTime}ms...`);
-            await new Promise(resolve => setTimeout(resolve, waitTime));
-          } else {
-            throw error;
-          }
-        }
-      }
-
-      if (!mermaidCode) {
-        throw new Error("Failed to generate flowchart after multiple attempts");
-      }
-
-      setFlowchartCode(mermaidCode);
-
-      // Render the flowchart
-      setTimeout(async () => {
-        if (flowchartRef.current && mermaidCode) {
-          try {
-            const { svg } = await mermaid.render("flowchart-svg", mermaidCode);
-            flowchartRef.current.innerHTML = svg;
-          } catch (error) {
-            console.error("Mermaid rendering error:", error);
-            toast({
-              title: "Rendering Error",
-              description: "Could not render the flowchart. Try again.",
-              variant: "destructive",
-            });
-          }
-        }
-      }, 100);
+      const flowchart = await generateFlowchartData(content);
+      setFlowchartCode(flowchart.mermaidCode);
 
       toast({
         title: "Flowchart Generated! ✨",
@@ -126,8 +39,8 @@ Return ONLY the Mermaid code without markdown code blocks or any other text. Sta
         errorMessage = "Service temporarily busy. Please wait a few minutes and try again.";
       } else if (error.message?.includes("high demand") || error.message?.includes("overloaded")) {
         errorMessage = "High API demand detected. Please try again in 2-3 minutes.";
-      } else if (error.message?.includes("API key")) {
-        errorMessage = "API key issue. Please check your .env file.";
+      } else if (error.message) {
+        errorMessage = error.message;
       }
       
       toast({
@@ -165,70 +78,51 @@ Return ONLY the Mermaid code without markdown code blocks or any other text. Sta
           logging: false,
         });
 
-        const notesImgData = notesCanvas.toDataURL("image/png");
-        const notesImgWidth = contentWidth;
-        const notesImgHeight = (notesCanvas.height * notesImgWidth) / notesCanvas.width;
-
-        // Add notes to PDF
+        // Slice the notes canvas into page-sized pieces
+        const mmPerPx = contentWidth / notesCanvas.width;
         let yPosition = 30;
-        let remainingHeight = notesImgHeight;
-        let sourceY = 0;
+        let sourceYPx = 0;
 
-        while (remainingHeight > 0) {
-          const availableHeight = pageHeight - yPosition - margin;
-          const heightToAdd = Math.min(remainingHeight, availableHeight);
+        while (sourceYPx < notesCanvas.height) {
+          const availableMm = pageHeight - yPosition - margin;
+          const slicePx = Math.min(notesCanvas.height - sourceYPx, Math.floor(availableMm / mmPerPx));
 
-          pdf.addImage(
-            notesImgData,
-            "PNG",
-            margin,
-            yPosition,
-            notesImgWidth,
-            heightToAdd,
-            undefined,
-            "FAST",
-            0,
-            sourceY
+          const slice = document.createElement("canvas");
+          slice.width = notesCanvas.width;
+          slice.height = slicePx;
+          slice.getContext("2d")?.drawImage(
+            notesCanvas,
+            0, sourceYPx, notesCanvas.width, slicePx,
+            0, 0, notesCanvas.width, slicePx
           );
 
-          remainingHeight -= heightToAdd;
-          sourceY += heightToAdd;
+          pdf.addImage(slice.toDataURL("image/png"), "PNG", margin, yPosition, contentWidth, slicePx * mmPerPx);
+          sourceYPx += slicePx;
 
-          if (remainingHeight > 0) {
+          if (sourceYPx < notesCanvas.height) {
             pdf.addPage();
             yPosition = margin;
           }
         }
       }
 
-      // Add flowchart to new page
-      if (flowchartRef.current && flowchartCode) {
+      // Add flowchart on a new page (rendered off-screen, so it works whichever tab is open)
+      if (flowchartCode) {
         pdf.addPage();
-        
-        // Add flowchart title
+
         pdf.setFontSize(18);
         pdf.setTextColor(37, 99, 235); // Blue color
         pdf.text("Flowchart Diagram", pageWidth / 2, 20, { align: "center" });
 
-        const flowchartCanvas = await html2canvas(flowchartRef.current, {
-          backgroundColor: "#ffffff",
-          scale: 2,
-          useCORS: true,
-          logging: false,
-        });
-
-        const flowchartImgData = flowchartCanvas.toDataURL("image/png");
-        const flowchartImgWidth = contentWidth;
-        const flowchartImgHeight = (flowchartCanvas.height * flowchartImgWidth) / flowchartCanvas.width;
-
-        pdf.addImage(
-          flowchartImgData,
-          "PNG",
-          margin,
-          30,
-          flowchartImgWidth,
-          Math.min(flowchartImgHeight, pageHeight - 40)
-        );
+        const png = await renderMermaidPng(flowchartCode);
+        let imgWidth = contentWidth;
+        let imgHeight = (png.height / png.width) * imgWidth;
+        const maxHeight = pageHeight - 40;
+        if (imgHeight > maxHeight) {
+          imgHeight = maxHeight;
+          imgWidth = (png.width / png.height) * imgHeight;
+        }
+        pdf.addImage(png.dataUrl, "PNG", margin + (contentWidth - imgWidth) / 2, 30, imgWidth, imgHeight);
       }
 
       // Save PDF
@@ -370,11 +264,9 @@ Return ONLY the Mermaid code without markdown code blocks or any other text. Sta
                   </Button>
                 </div>
               ) : (
-                <div
-                  ref={flowchartRef}
-                  className="w-full overflow-x-auto"
-                  style={{ minHeight: "400px" }}
-                />
+                <div className="w-full overflow-x-auto" style={{ minHeight: "400px" }}>
+                  <MermaidRenderer chart={flowchartCode} title={`${title} Flowchart`} />
+                </div>
               )}
             </div>
           </TabsContent>
