@@ -11,45 +11,82 @@ import {
   QuizSession,
   Participant
 } from '@/types/quizTypes';
+import { GoogleGenAI } from "@google/genai";
 
-// Candidate models in order of stability and performance
+// Initialize GoogleGenAI client with new Interactions API
+let genAI: GoogleGenAI | null = null;
+
+const getGenAI = () => {
+  if (!genAI && GEMINI_API_KEY) {
+    genAI = new GoogleGenAI({
+      apiKey: GEMINI_API_KEY,
+    });
+  }
+  return genAI;
+};
+
+// Candidate models in order of stability and performance (New Interactions API)
 const STABLE_GEMINI_MODELS = [
-  "gemini-flash-latest"
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash",
+  "gemini-1.5-flash-latest",
 ];
 
-// Helper to make resilient Gemini API calls with automatic model fallbacks
-export const callGeminiAPI = async (prompt: string): Promise<string> => {
+// Helper function for exponential backoff delay
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+// Helper to make resilient Gemini API calls with new Interactions API
+export const callGeminiAPI = async (prompt: string, maxRetries: number = 3): Promise<string> => {
+  const ai = getGenAI();
+  
+  if (!ai) {
+    throw new Error("Gemini API key not configured. Please add VITE_GEMINI_API_KEY to your .env file");
+  }
+
   let lastError: any = null;
 
   for (const model of STABLE_GEMINI_MODELS) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-goog-api-key": GEMINI_API_KEY,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: prompt }]
-            }
-          ]
-        })
-      });
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: prompt,
+        });
 
-      const data = await response.json();
+        // Check if we got valid output
+        if (interaction.output_text) {
+          return interaction.output_text;
+        }
 
-      if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
-        return data.candidates[0].content.parts[0].text;
+        lastError = new Error(`Model ${model} returned no output`);
+        console.warn(`Model ${model} warning: No output returned`);
+        break; // Try next model
+        
+      } catch (err: any) {
+        lastError = err;
+        
+        // Check for 503 or high demand errors
+        if (err.message?.includes('503') || err.message?.includes('high demand') || err.message?.includes('overloaded')) {
+          const retryAfter = Math.min(2000 * Math.pow(2, attempt), 10000);
+          console.warn(`Model ${model} experiencing high demand. Retrying in ${retryAfter}ms... (Attempt ${attempt + 1}/${maxRetries})`);
+          
+          if (attempt < maxRetries - 1) {
+            await delay(retryAfter);
+            continue; // Retry with same model
+          } else {
+            console.warn(`Max retries reached for model ${model}. Trying next model...`);
+            break; // Try next model
+          }
+        }
+        
+        console.warn(`Error with model ${model} (attempt ${attempt + 1}):`, err.message);
+        
+        // For other errors, retry with backoff
+        if (attempt < maxRetries - 1) {
+          const retryAfter = Math.min(1000 * Math.pow(2, attempt), 5000);
+          await delay(retryAfter);
+        }
       }
-
-      lastError = new Error(data.error?.message || `Model ${model} returned status ${response.status}`);
-      console.warn(`Model ${model} warning (${response.status}):`, data.error?.message || response.statusText);
-    } catch (err) {
-      lastError = err;
-      console.warn(`Fetch error for model ${model}:`, err);
     }
   }
 

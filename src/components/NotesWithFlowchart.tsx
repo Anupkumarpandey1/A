@@ -7,6 +7,7 @@ import { toast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import mermaid from "mermaid";
+import { GoogleGenAI } from "@google/genai";
 
 interface NotesWithFlowchartProps {
   content: string;
@@ -34,7 +35,7 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
     });
   }, []);
 
-  // Generate flowchart using AI
+  // Generate flowchart using AI with new Interactions API
   const generateFlowchart = async () => {
     setIsGenerating(true);
     try {
@@ -49,6 +50,9 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
         return;
       }
 
+      // Initialize Google GenAI client with new Interactions API
+      const ai = new GoogleGenAI({ apiKey });
+
       const prompt = `Generate a Mermaid flowchart diagram for the following content. Create a clear, hierarchical flowchart that shows the main concepts and their relationships. Use 'flowchart TD' format.
 
 Content:
@@ -56,29 +60,40 @@ ${content}
 
 Return ONLY the Mermaid code without markdown code blocks or any other text. Start directly with 'flowchart TD'.`;
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
-        }
-      );
+      let mermaidCode = "";
+      let retries = 3;
+      
+      // Retry logic with exponential backoff
+      for (let attempt = 0; attempt < retries; attempt++) {
+        try {
+          const interaction = await ai.interactions.create({
+            model: "gemini-4-hydrogen",
+            input: prompt,
+          });
 
-      if (!response.ok) {
-        throw new Error("Failed to generate flowchart");
+          if (interaction.output_text) {
+            mermaidCode = interaction.output_text
+              .replace(/```mermaid/g, "")
+              .replace(/```/g, "")
+              .trim();
+            break; // Success - exit retry loop
+          }
+        } catch (error: any) {
+          console.warn(`Attempt ${attempt + 1}/${retries} failed:`, error.message);
+          
+          if (attempt < retries - 1) {
+            const waitTime = Math.min(2000 * Math.pow(2, attempt), 10000);
+            console.log(`Retrying in ${waitTime}ms...`);
+            await new Promise(resolve => setTimeout(resolve, waitTime));
+          } else {
+            throw error;
+          }
+        }
       }
 
-      const data = await response.json();
-      let mermaidCode = data.candidates[0]?.content?.parts[0]?.text || "";
-      
-      // Clean up the response
-      mermaidCode = mermaidCode
-        .replace(/```mermaid/g, "")
-        .replace(/```/g, "")
-        .trim();
+      if (!mermaidCode) {
+        throw new Error("Failed to generate flowchart after multiple attempts");
+      }
 
       setFlowchartCode(mermaidCode);
 
@@ -103,11 +118,21 @@ Return ONLY the Mermaid code without markdown code blocks or any other text. Sta
         title: "Flowchart Generated! ✨",
         description: "Your flowchart is ready",
       });
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error generating flowchart:", error);
+      
+      let errorMessage = "Could not generate flowchart. Please try again.";
+      if (error.message?.includes("temporarily unavailable") || error.message?.includes("503")) {
+        errorMessage = "Service temporarily busy. Please wait a few minutes and try again.";
+      } else if (error.message?.includes("high demand") || error.message?.includes("overloaded")) {
+        errorMessage = "High API demand detected. Please try again in 2-3 minutes.";
+      } else if (error.message?.includes("API key")) {
+        errorMessage = "API key issue. Please check your .env file.";
+      }
+      
       toast({
         title: "Generation Failed",
-        description: "Could not generate flowchart. Please try again.",
+        description: errorMessage,
         variant: "destructive",
       });
     } finally {
