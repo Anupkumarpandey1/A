@@ -9,6 +9,8 @@ export interface StudyGuideContent {
   keyPoints?: string[];
   notes?: string[];
   flashcards?: FlashcardItem[];
+  /** File name suffix, e.g. "complete" or "flashcards". */
+  fileSuffix?: string;
 }
 
 const MARGIN = 15;
@@ -147,7 +149,7 @@ export const downloadStudyGuidePdf = async (content: StudyGuideContent): Promise
     pdf.text(`LearnFlow  |  Page ${i} of ${pageCount}`, pageWidth / 2, pageHeight - 7, { align: "center" });
   }
 
-  const fileName = `${(content.title || "Study_Guide").replace(/[^a-zA-Z0-9]+/g, "_")}_complete.pdf`;
+  const fileName = `${(content.title || "Study_Guide").replace(/[^a-zA-Z0-9]+/g, "_")}_${content.fileSuffix || "complete"}.pdf`;
   pdf.save(fileName);
   return warnings;
 };

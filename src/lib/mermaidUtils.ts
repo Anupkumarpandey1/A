@@ -138,6 +138,10 @@ export const renderStandaloneSvg = async (
     style.textContent = fontCss;
     svg.insertBefore(style, svg.firstChild);
   }
+  // Solid background behind edge labels so the arrow line doesn't run through the text.
+  const labelStyle = doc.createElementNS("http://www.w3.org/2000/svg", "style");
+  labelStyle.textContent = ".edgeLabel rect, .labelBkg { fill: #ffffff !important; opacity: 1 !important; }";
+  svg.appendChild(labelStyle);
 
   return { svg: new XMLSerializer().serializeToString(svg), width, height };
 };

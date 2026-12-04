@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,11 +17,18 @@ import {
   RotateCw, 
   ArrowRight, 
   FileDown,
-  FileText,
   Image,
-  Package,
   GraduationCap,
+  CheckCircle2,
+  XCircle,
+  Circle,
+  Download,
+  NotebookPen,
+  ListChecks,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
+import { Progress } from "@/components/ui/progress";
 import { 
   generateFlashcards, 
   generateNotes,
@@ -47,6 +54,8 @@ const LearningHub = () => {
   const [isFlipped, setIsFlipped] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [pendingAutoGenerate, setPendingAutoGenerate] = useState(false);
+  // Per-step status shown while "Generate Learning Materials" runs
+  const [stepStatus, setStepStatus] = useState<Record<string, "idle" | "running" | "done" | "error">>({});
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -96,10 +105,14 @@ const LearningHub = () => {
     const failures: string[] = [];
     let lastErrorMessage = "";
 
+    setStepStatus(Object.fromEntries(steps.map(st => [st.name, "idle"])));
     for (const step of steps) {
+      setStepStatus(prev => ({ ...prev, [step.name]: "running" }));
       try {
         await step.run();
+        setStepStatus(prev => ({ ...prev, [step.name]: "done" }));
       } catch (error: any) {
+        setStepStatus(prev => ({ ...prev, [step.name]: "error" }));
         console.error(`${step.name} error:`, error);
         failures.push(step.name);
         lastErrorMessage = error?.message || "";
@@ -258,186 +271,29 @@ const LearningHub = () => {
     setIsFlipped(false);
   };
 
-  const downloadFlashcards = () => {
-    if (!flashcards.length) return;
-    
-    const fileTitle = title || "LearnFlow Flashcards";
-    
-    let htmlContent = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${fileTitle} - Flashcards</title>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
-        body { 
-          font-family: 'Caveat', cursive;
-          margin: 40px;
-          font-size: 20px;
-          line-height: 1.6;
-        }
-        h1 { color: #3b82f6; margin-bottom: 30px; font-size: 36px; }
-        h2 { color: #60a5fa; margin-top: 30px; font-size: 28px; }
-        .flashcard { 
-          border: 2px solid #93c5fd; 
-          padding: 20px; 
-          margin-bottom: 20px; 
-          border-radius: 10px;
-          page-break-inside: avoid;
-          background-color: #f0f9ff;
-        }
-        .question { font-weight: bold; margin-bottom: 10px; color: #1e40af; }
-        .answer { margin-top: 10px; }
-      </style>
-    </head>
-    <body>
-      <h1>${fileTitle} - Flashcards</h1>
-    `;
-    
-    flashcards.forEach((card, index) => {
-      htmlContent += `
-      <div class="flashcard">
-        <div class="question">Q${index + 1}: ${card.question}</div>
-        <div class="answer">A: ${card.answer}</div>
-      </div>
-      `;
-    });
-    
-    htmlContent += `
-    </body>
-    </html>
-    `;
-    
-    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-word' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileTitle.replace(/[^a-zA-Z0-9]/g, "_")}_flashcards.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
-    toast({
-      title: "Flashcards Downloaded",
-      description: "Your flashcards have been downloaded as a document.",
-    });
+  // Single-section PDF downloads (same handwritten PDF layout as "Download All")
+  const downloadSectionPdf = async (
+    section: "flashcards" | "keyPoints" | "notes",
+    label: string
+  ) => {
+    try {
+      await downloadStudyGuidePdf({
+        title: `${title || "LearnFlow"} - ${label}`,
+        flashcards: section === "flashcards" ? flashcards : undefined,
+        keyPoints: section === "keyPoints" ? keyPoints : undefined,
+        notes: section === "notes" ? notes : undefined,
+        fileSuffix: section,
+      });
+      toast({ title: `${label} Downloaded`, description: `Your ${label.toLowerCase()} PDF is ready.` });
+    } catch (error) {
+      console.error(`Error downloading ${label}:`, error);
+      toast({ title: "Download Failed", description: "Could not create the PDF.", variant: "destructive" });
+    }
   };
 
-  const downloadKeyPoints = () => {
-    if (!keyPoints.length) return;
-    
-    const fileTitle = title || "LearnFlow Key Points";
-    
-    let htmlContent = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${fileTitle} - Key Points</title>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
-        body { 
-          font-family: 'Caveat', cursive;
-          margin: 40px;
-          font-size: 20px;
-          line-height: 1.6;
-        }
-        h1 { color: #3b82f6; margin-bottom: 30px; font-size: 36px; }
-        ul { padding-left: 30px; }
-        li { 
-          margin-bottom: 15px; 
-          color: #1e40af;
-          list-style-type: circle;
-        }
-      </style>
-    </head>
-    <body>
-      <h1>${fileTitle} - Key Points</h1>
-      <ul>
-    `;
-    
-    keyPoints.forEach(point => {
-      htmlContent += `<li>${point}</li>`;
-    });
-    
-    htmlContent += `
-      </ul>
-    </body>
-    </html>
-    `;
-    
-    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-word' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileTitle.replace(/[^a-zA-Z0-9]/g, "_")}_key_points.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
-    toast({
-      title: "Key Points Downloaded",
-      description: "Your key points have been downloaded as a document.",
-    });
-  };
-
-  const downloadNotes = () => {
-    if (!notes.length) return;
-    
-    const fileTitle = title || "LearnFlow Notes";
-    
-    let htmlContent = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${fileTitle} - Notes</title>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&display=swap');
-        body { 
-          font-family: 'Caveat', cursive;
-          margin: 40px;
-          font-size: 20px;
-          line-height: 1.6;
-        }
-        h1 { color: #3b82f6; margin-bottom: 30px; font-size: 36px; }
-        p { 
-          margin-bottom: 15px; 
-          color: #1e40af;
-        }
-      </style>
-    </head>
-    <body>
-      <h1>${fileTitle} - Notes</h1>
-    `;
-    
-    notes.forEach(note => {
-      htmlContent += `<p>${note}</p>`;
-    });
-    
-    htmlContent += `
-    </body>
-    </html>
-    `;
-    
-    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-word' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileTitle.replace(/[^a-zA-Z0-9]/g, "_")}_notes.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
-    toast({
-      title: "Notes Downloaded",
-      description: "Your notes have been downloaded as a document.",
-    });
-  };
+  const downloadFlashcards = () => flashcards.length && downloadSectionPdf("flashcards", "Flashcards");
+  const downloadKeyPoints = () => keyPoints.length && downloadSectionPdf("keyPoints", "Key Points");
+  const downloadNotes = () => notes.length && downloadSectionPdf("notes", "Notes");
 
   const downloadFlowchartImage = async () => {
     if (!flowchart) return;
@@ -530,315 +386,336 @@ const LearningHub = () => {
     }
   }, [flowchart, isMobile]);
 
+  const hasAnyContent = flashcards.length > 0 || keyPoints.length > 0 || notes.length > 0 || !!flowchart;
+  const stepNames = ["Flashcards", "Flowchart", "Notes"];
+  const showProgress = Object.keys(stepStatus).length > 0;
+
+  const StepIcon = ({ status }: { status?: string }) => {
+    if (status === "running") return <Loader2 className="h-4 w-4 animate-spin text-primary" />;
+    if (status === "done") return <CheckCircle2 className="h-4 w-4 text-green-600" />;
+    if (status === "error") return <XCircle className="h-4 w-4 text-destructive" />;
+    return <Circle className="h-4 w-4 text-muted-foreground/40" />;
+  };
+
+  const EmptyState = ({
+    icon,
+    heading,
+    body,
+    action,
+    onAction,
+  }: {
+    icon: React.ReactNode;
+    heading: string;
+    body: string;
+    action: string;
+    onAction: () => void;
+  }) => (
+    <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-muted-foreground/20 bg-muted/20 px-6 py-16 text-center">
+      <div className="mb-4 rounded-full bg-primary/10 p-4 text-primary">{icon}</div>
+      <h3 className="mb-1 text-lg font-semibold">{heading}</h3>
+      <p className="mb-6 max-w-sm text-sm text-muted-foreground">{body}</p>
+      <Button onClick={onAction} disabled={!text.trim() || isLoading} className="rounded-full px-6">
+        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+        {action}
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="text-center mb-8">
-        <h1 className="text-3xl sm:text-4xl font-bold mb-2 bg-clip-text text-transparent bg-gradient-to-r from-primary to-blue-400">
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {/* Header */}
+      <div className="mb-10 text-center">
+        <Badge variant="secondary" className="mb-3 rounded-full px-3 py-1 text-xs font-medium">
+          <Sparkles className="mr-1 h-3 w-3" /> AI study studio
+        </Badge>
+        <h1 className="mb-3 bg-gradient-to-r from-primary to-blue-400 bg-clip-text pb-2 text-4xl leading-tight font-bold tracking-tight text-transparent sm:text-5xl">
           Learning Hub
         </h1>
-        <p className="text-muted-foreground max-w-2xl mx-auto">
-          Transform any content into interactive flashcards, visualize concepts with flowcharts, and create comprehensive notes in seconds.
+        <p className="mx-auto max-w-2xl text-muted-foreground">
+          Paste any content and get flashcards, a concept flowchart and handwritten-style notes — then download everything as one PDF.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-1 hover:shadow-lg transition-all duration-300 border-primary/20 hover-card gradient-border">
-          <CardContent className="p-6">
-            <h2 className="text-xl font-semibold mb-4 flex items-center">
-              <GraduationCap className="w-5 h-5 mr-2 text-primary" />
-              Input Content
-            </h2>
-            
-            <div className="space-y-4">
-              <div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+        {/* Input column */}
+        <div className="lg:col-span-2">
+          <Card className="border-primary/15 shadow-sm lg:sticky lg:top-20">
+            <CardContent className="space-y-5 p-6">
+              <h2 className="flex items-center text-lg font-semibold">
+                <GraduationCap className="mr-2 h-5 w-5 text-primary" />
+                Your content
+              </h2>
+
+              <div className="space-y-1.5">
                 <Label htmlFor="title">Title</Label>
                 <Input
                   id="title"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Enter a title for your learning materials"
-                  className="mb-2"
+                  placeholder="e.g. Photosynthesis, Ramayana, World War II"
                 />
               </div>
-              
-              <div>
-                <Label htmlFor="content">Content</Label>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="content">Content</Label>
+                  <span className="text-xs text-muted-foreground">
+                    {text.trim() ? `${text.trim().split(/\s+/).length} words` : ""}
+                  </span>
+                </div>
                 <Textarea
                   id="content"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Paste text, notes, or any content to transform into learning materials"
-                  className="h-40 mb-2"
+                  placeholder="Paste text, notes, a transcript or any content to learn from…"
+                  className="min-h-[180px] resize-y"
                 />
               </div>
 
-              <MediaInput 
+              <MediaInput
                 onTranscriptExtracted={handleTranscriptExtracted}
                 onTextUpload={handleTextUpload}
                 onImageUpload={handleImageUpload}
                 isProcessing={isLoading}
               />
-              
+
               <Button
                 onClick={handleGenerateAll}
                 disabled={isLoading || !text.trim()}
-                className="w-full bg-gradient-to-r from-primary to-blue-400 hover:from-primary/90 hover:to-blue-400/90 transition-all duration-300"
+                size="lg"
+                className="w-full bg-gradient-to-r from-primary to-blue-500 shadow-md transition-all hover:from-primary/90 hover:to-blue-500/90"
               >
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Generating...
+                    Generating…
                   </>
                 ) : (
                   <>
                     <Sparkles className="mr-2 h-4 w-4" />
-                    Generate Learning Materials
+                    Generate learning materials
                   </>
                 )}
               </Button>
-            </div>
-          </CardContent>
-        </Card>
 
-        <div className="lg:col-span-2">
-          <Tabs 
-            defaultValue="flashcards" 
-            value={activeTab} 
-            onValueChange={setActiveTab}
-            className="w-full"
-          >
-            <TabsList className="grid grid-cols-2 w-full mb-4">
-              <TabsTrigger value="flashcards" className="flex items-center">
-                <BookOpen className="h-4 w-4 mr-2" />
-                Flashcards
+              {showProgress && (
+                <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+                  {stepNames.map((name) => (
+                    <div key={name} className="flex items-center justify-between text-sm">
+                      <span className="flex items-center gap-2">
+                        <StepIcon status={stepStatus[name]} />
+                        {name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {stepStatus[name] === "running" ? "working…" :
+                          stepStatus[name] === "done" ? "ready" :
+                          stepStatus[name] === "error" ? "failed" : "waiting"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {hasAnyContent && (
+                <Button
+                  variant="outline"
+                  size="lg"
+                  onClick={downloadAllContent}
+                  disabled={isExporting}
+                  className="w-full border-primary/40 text-primary hover:bg-primary/5"
+                >
+                  {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                  Download complete PDF
+                </Button>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Output column */}
+        <div className="lg:col-span-3">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="mb-4 grid h-auto w-full grid-cols-3 rounded-xl p-1">
+              <TabsTrigger value="flashcards" className="gap-2 rounded-lg py-2">
+                <BookOpen className="h-4 w-4" />
+                <span className="hidden sm:inline">Flashcards</span>
+                {flashcards.length > 0 && <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">{flashcards.length}</Badge>}
               </TabsTrigger>
-              <TabsTrigger value="flowchart" className="flex items-center">
-                <GitBranch className="h-4 w-4 mr-2" />
-                Flowchart
+              <TabsTrigger value="flowchart" className="gap-2 rounded-lg py-2">
+                <GitBranch className="h-4 w-4" />
+                <span className="hidden sm:inline">Flowchart</span>
+                {flowchart && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
+              </TabsTrigger>
+              <TabsTrigger value="notes" className="gap-2 rounded-lg py-2">
+                <NotebookPen className="h-4 w-4" />
+                <span className="hidden sm:inline">Notes</span>
+                {(notes.length > 0 || keyPoints.length > 0) && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
               </TabsTrigger>
             </TabsList>
-            
-            <TabsContent value="flashcards" className="space-y-4">
+
+            {/* Flashcards */}
+            <TabsContent value="flashcards" className="mt-0">
               {flashcards.length > 0 ? (
-                <div className="space-y-4">
-                  <div className="flex justify-end mb-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={downloadFlashcards}
-                      className="text-xs mr-2"
-                    >
-                      <FileText className="h-3 w-3 mr-1" />
-                      Download Flashcards
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={downloadAllContent}
-                      disabled={isExporting}
-                      className="text-xs"
-                    >
-                      {isExporting ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Package className="h-3 w-3 mr-1" />}
-                      Download All (PDF)
-                    </Button>
-                  </div>
-                  
-                  <div className="relative h-64 sm:h-80">
-                    <div 
-                      className={`flashcard w-full h-full ${isFlipped ? 'flipped' : ''}`}
-                      onClick={handleCardFlip}
-                    >
-                      <div className="flashcard-inner w-full h-full relative">
-                        <div className="flashcard-front absolute w-full h-full bg-gradient-to-br from-primary/5 to-blue-400/5 rounded-xl border border-primary/20 shadow-lg p-6 flex items-center justify-center">
-                          <div className="text-center">
-                            <h3 className="text-lg sm:text-xl font-medium mb-4">{flashcards[currentCardIndex].question}</h3>
-                            <div className="text-muted-foreground text-sm mt-4">
-                              Tap to reveal answer
+                <Card className="border-primary/15 shadow-sm">
+                  <CardContent className="space-y-5 p-6">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="font-semibold">Flashcards</h3>
+                        <p className="text-xs text-muted-foreground">Tap a card to flip it</p>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={downloadFlashcards}>
+                        <FileDown className="mr-1.5 h-4 w-4" /> PDF
+                      </Button>
+                    </div>
+
+                    <Progress value={((currentCardIndex + 1) / flashcards.length) * 100} className="h-1.5" />
+
+                    <div className="relative h-64 sm:h-80">
+                      <div
+                        className={`flashcard h-full w-full cursor-pointer ${isFlipped ? "flipped" : ""}`}
+                        onClick={handleCardFlip}
+                      >
+                        <div className="flashcard-inner relative h-full w-full">
+                          <div className="flashcard-front absolute flex h-full w-full items-center justify-center rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/5 to-blue-400/10 p-8 shadow-md">
+                            <div className="text-center">
+                              <Badge variant="outline" className="mb-4">Question {currentCardIndex + 1}</Badge>
+                              <h3 className="text-2xl font-medium leading-snug sm:text-3xl" style={{ fontFamily: "Caveat, cursive" }}>
+                                {flashcards[currentCardIndex].question}
+                              </h3>
+                            </div>
+                          </div>
+                          <div className="flashcard-back absolute flex h-full w-full items-center justify-center rounded-2xl border border-primary/20 bg-gradient-to-br from-amber-50 to-yellow-100 p-8 shadow-md dark:from-primary/10 dark:to-blue-400/10">
+                            <div className="text-center">
+                              <Badge className="mb-4 bg-primary">Answer</Badge>
+                              <p className="text-xl leading-relaxed sm:text-2xl" style={{ fontFamily: "Caveat, cursive" }}>
+                                {flashcards[currentCardIndex].answer}
+                              </p>
                             </div>
                           </div>
                         </div>
-                        <div className="flashcard-back absolute w-full h-full bg-gradient-to-br from-primary/10 to-blue-400/10 rounded-xl border border-primary/20 shadow-lg p-6 flex items-center justify-center">
-                          <div className="text-center">
-                            <Badge className="bg-primary mb-3">Answer</Badge>
-                            <p className="text-base sm:text-lg">{flashcards[currentCardIndex].answer}</p>
-                          </div>
-                        </div>
                       </div>
                     </div>
-                  </div>
-                  
-                  <div className="flex justify-between items-center">
-                    <div className="text-sm text-muted-foreground">
-                      Card {currentCardIndex + 1} of {flashcards.length}
-                    </div>
-                    <div className="flex space-x-2">
-                      <Button 
-                        variant="outline" 
-                        onClick={goToPrevCard} 
-                        disabled={currentCardIndex === 0}
-                        size="sm"
-                      >
-                        Previous
-                      </Button>
-                      <Button 
-                        variant="outline"
-                        onClick={resetCardDeck}
-                        size="sm"
-                      >
-                        <RotateCw className="h-4 w-4 mr-1" />
-                        Reset
-                      </Button>
-                      <Button 
-                        onClick={goToNextCard} 
-                        disabled={currentCardIndex === flashcards.length - 1}
-                        size="sm"
-                        className="bg-primary hover:bg-primary/90"
-                      >
-                        Next
-                      </Button>
-                    </div>
-                  </div>
-                  
-                  <div className="mt-8">
-                    <div className="flex justify-between items-center mb-3">
-                      <h3 className="text-lg font-semibold">Key Points</h3>
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        onClick={downloadKeyPoints}
-                        className="text-xs"
-                      >
-                        <FileDown className="h-3 w-3 mr-1" />
-                        Download
-                      </Button>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {keyPoints.map((point, index) => (
-                        <Card key={index} className="bg-primary/5 hover:bg-primary/10 transition-colors hover-card">
-                          <CardContent className="p-4">
-                            <p className="text-sm">{point}</p>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </div>
-                  </div>
-                  
-                  {notes.length > 0 && (
-                    <div className="mt-4">
-                      <div className="flex justify-between items-center mb-3">
-                        <h3 className="text-lg font-semibold">Notes</h3>
-                        <Button 
-                          variant="ghost" 
-                          size="sm" 
-                          onClick={downloadNotes}
-                          className="text-xs"
-                        >
-                          <FileDown className="h-3 w-3 mr-1" />
-                          Download
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-muted-foreground">
+                        {currentCardIndex + 1} / {flashcards.length}
+                      </span>
+                      <div className="flex gap-2">
+                        <Button variant="outline" size="icon" onClick={goToPrevCard} disabled={currentCardIndex === 0} aria-label="Previous card">
+                          <ChevronLeft className="h-4 w-4" />
+                        </Button>
+                        <Button variant="outline" size="icon" onClick={resetCardDeck} aria-label="Restart deck">
+                          <RotateCw className="h-4 w-4" />
+                        </Button>
+                        <Button size="icon" onClick={goToNextCard} disabled={currentCardIndex === flashcards.length - 1} aria-label="Next card">
+                          <ChevronRight className="h-4 w-4" />
                         </Button>
                       </div>
-                      <Card className="hover-card">
-                        <CardContent className="p-4 prose prose-sm max-w-none">
-                          {notes.map((note, index) => (
-                            <p key={index} className="mb-2">{note}</p>
-                          ))}
-                        </CardContent>
-                      </Card>
                     </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <EmptyState
+                  icon={<BookOpen className="h-8 w-8" />}
+                  heading="No flashcards yet"
+                  body="Add your content on the left and generate interactive flashcards with key points."
+                  action="Generate flashcards"
+                  onAction={handleGenerateFlashcards}
+                />
+              )}
+            </TabsContent>
+
+            {/* Flowchart */}
+            <TabsContent value="flowchart" className="mt-0">
+              {flowchart ? (
+                <Card className="overflow-hidden border-primary/15 shadow-sm">
+                  <CardContent className="space-y-4 p-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="truncate font-semibold">{flowchart.title}</h3>
+                      <div className="flex shrink-0 gap-1">
+                        <Button variant="ghost" size="sm" onClick={handleGenerateFlowchart} disabled={isLoading}>
+                          <RotateCw className={`mr-1.5 h-4 w-4 ${isLoading ? "animate-spin" : ""}`} /> Redo
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={downloadFlowchartImage}>
+                          <Image className="mr-1.5 h-4 w-4" /> PNG
+                        </Button>
+                      </div>
+                    </div>
+                    <div ref={flowchartRef} className="rounded-xl border bg-white p-2">
+                      <MermaidRenderer chart={flowchart.mermaidCode} title={flowchart.title} className="min-h-[400px]" />
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <EmptyState
+                  icon={<GitBranch className="h-8 w-8" />}
+                  heading="No flowchart yet"
+                  body="Turn your content into a visual concept map. It's included in the PDF download too."
+                  action="Generate flowchart"
+                  onAction={handleGenerateFlowchart}
+                />
+              )}
+            </TabsContent>
+
+            {/* Notes & key points */}
+            <TabsContent value="notes" className="mt-0">
+              {notes.length > 0 || keyPoints.length > 0 ? (
+                <div className="space-y-4">
+                  {keyPoints.length > 0 && (
+                    <Card className="border-primary/15 shadow-sm">
+                      <CardContent className="p-6">
+                        <div className="mb-4 flex items-center justify-between">
+                          <h3 className="flex items-center font-semibold">
+                            <ListChecks className="mr-2 h-4 w-4 text-primary" /> Key points
+                          </h3>
+                          <Button variant="ghost" size="sm" onClick={downloadKeyPoints}>
+                            <FileDown className="mr-1.5 h-4 w-4" /> PDF
+                          </Button>
+                        </div>
+                        <ol className="space-y-2">
+                          {keyPoints.map((point, index) => (
+                            <li key={index} className="flex gap-3 rounded-lg bg-primary/5 p-3 text-sm">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                                {index + 1}
+                              </span>
+                              <span className="pt-0.5">{point}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  {notes.length > 0 && (
+                    <Card className="border-amber-300/60 shadow-sm">
+                      <CardContent
+                        className="rounded-lg bg-gradient-to-br from-amber-50 to-yellow-50 p-6 dark:from-transparent dark:to-transparent"
+                      >
+                        <div className="mb-3 flex items-center justify-between">
+                          <h3 className="flex items-center font-semibold">
+                            <NotebookPen className="mr-2 h-4 w-4 text-amber-600" /> Notes
+                          </h3>
+                          <Button variant="ghost" size="sm" onClick={downloadNotes}>
+                            <FileDown className="mr-1.5 h-4 w-4" /> PDF
+                          </Button>
+                        </div>
+                        <div className="space-y-3 text-xl leading-relaxed text-slate-800 dark:text-slate-100" style={{ fontFamily: "Caveat, cursive" }}>
+                          {notes.map((note, index) => (
+                            <p key={index}>{note}</p>
+                          ))}
+                        </div>
+                      </CardContent>
+                    </Card>
                   )}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center p-12 text-center border border-dashed rounded-lg border-muted-foreground/20">
-                  <BookOpen className="h-12 w-12 text-muted-foreground mb-4" />
-                  <h3 className="text-lg font-medium mb-2">No Flashcards Generated Yet</h3>
-                  <p className="text-muted-foreground mb-4 max-w-md">
-                    Enter your content and click "Generate Learning Materials" to create interactive flashcards.
-                  </p>
-                  <Button 
-                    onClick={() => {
-                      if (text.trim()) {
-                        handleGenerateFlashcards();
-                      }
-                    }}
-                    disabled={!text.trim()}
-                    className="bg-gradient-to-r from-primary to-blue-400 hover:from-primary/90 hover:to-blue-400/90"
-                  >
-                    <Sparkles className="h-4 w-4 mr-2" />
-                    Generate Flashcards
-                  </Button>
-                </div>
-              )}
-            </TabsContent>
-            
-            <TabsContent value="flowchart" className="space-y-4">
-              {flowchart ? (
-                <div className="space-y-4">
-                  <div className="flex justify-end mb-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={downloadFlowchartImage}
-                      className="text-xs mr-2"
-                    >
-                      <Image className="h-3 w-3 mr-1" />
-                      Download Flowchart
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={downloadAllContent}
-                      disabled={isExporting}
-                      className="text-xs"
-                    >
-                      {isExporting ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Package className="h-3 w-3 mr-1" />}
-                      Download All (PDF)
-                    </Button>
-                  </div>
-                  
-                  <Card className="border-primary/20 overflow-hidden hover-card gradient-border">
-                    <CardContent className="p-4">
-                      <h3 className="text-lg font-semibold mb-3">{flowchart.title}</h3>
-                      <div ref={flowchartRef}>
-                        <MermaidRenderer 
-                          chart={flowchart.mermaidCode} 
-                          title={flowchart.title}
-                          className="min-h-[400px]"
-                        />
-                      </div>
-                    </CardContent>
-                  </Card>
-                  
-                  <div className="flex justify-end">
-                    <Button
-                      variant="outline"
-                      onClick={() => setActiveTab("flashcards")}
-                      className="flex items-center"
-                    >
-                      View Flashcards
-                      <ArrowRight className="ml-2 h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center p-12 text-center border border-dashed rounded-lg border-muted-foreground/20">
-                  <GitBranch className="h-12 w-12 text-muted-foreground mb-4" />
-                  <h3 className="text-lg font-medium mb-2">No Flowchart Generated Yet</h3>
-                  <p className="text-muted-foreground mb-4 max-w-md">
-                    Enter your content and click "Generate Learning Materials" to create a visual flowchart.
-                  </p>
-                  <Button 
-                    onClick={() => {
-                      if (text.trim()) {
-                        handleGenerateFlowchart();
-                      }
-                    }}
-                    disabled={!text.trim()}
-                    className="bg-gradient-to-r from-primary to-blue-400 hover:from-primary/90 hover:to-blue-400/90"
-                  >
-                    <Sparkles className="h-4 w-4 mr-2" />
-                    Generate Flowchart
-                  </Button>
-                </div>
+                <EmptyState
+                  icon={<NotebookPen className="h-8 w-8" />}
+                  heading="No notes yet"
+                  body="Generate learning materials to get key points and handwritten-style summary notes."
+                  action="Generate everything"
+                  onAction={handleGenerateAll}
+                />
               )}
             </TabsContent>
           </Tabs>
