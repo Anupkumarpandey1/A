@@ -11,7 +11,8 @@ import {
   ChevronDown,
   Home,
   GitBranch,
-  GraduationCap
+  GraduationCap,
+  FileText
 } from "lucide-react";
 import { 
   DropdownMenu,
@@ -50,6 +51,7 @@ const Navbar = () => {
     { name: "Learning Hub", path: "/learning-hub", icon: <GraduationCap className="h-4 w-4 mr-2" /> },
     { name: "Flashcards", path: "/flashcards", icon: <BookOpen className="h-4 w-4 mr-2" /> },
     { name: "Flowcharts", path: "/flowcharts", icon: <GitBranch className="h-4 w-4 mr-2" /> },
+    { name: "Notes", path: "/notes", icon: <FileText className="h-4 w-4 mr-2" /> },
     { name: "Quizzes", path: "/quizzes", icon: <Award className="h-4 w-4 mr-2" /> },
     { name: "Join Quiz", path: "/join", icon: <UserRound className="h-4 w-4 mr-2" /> },
   ];
@@ -129,6 +131,12 @@ const Navbar = () => {
                     <Link to="/flowcharts" className="flex items-center cursor-pointer">
                       <GitBranch className="h-4 w-4 mr-2" />
                       Flowcharts
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/notes" className="flex items-center cursor-pointer">
+                      <FileText className="h-4 w-4 mr-2" />
+                      Notes
                     </Link>
                   </DropdownMenuItem>
                 </DropdownMenuContent>

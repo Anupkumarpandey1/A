@@ -26,6 +26,7 @@ Whether you're learning solo or with friends, LearnflowBarracks supercharges you
 
 - 🎴 **Flashcard Generator** – Create AI-powered flashcards from any content.
 - 📝 **Smart Notes** – Extract key concepts and summaries from documents or video transcripts.
+- ✍️ **Handwritten Notes with Flowcharts** – Generate beautiful handwritten-style notes with AI-powered flowcharts and download as PDF.
 - ❓ **Interactive Quizzes** – Multiplayer quizzes with real-time scores and leaderboards.
 - 🔄 **Flowchart Builder** – Generate flowcharts using [Mermaid.js](https://mermaid.js.org/) for visual learning.
 - 📹 **YouTube Integration** – Extract video transcripts and turn them into learning content.
@@ -90,6 +91,7 @@ Remember to configure your **environment variables** (e.g., API keys) securely.
 |------------------|-----------------------------------------------------------------------------|
 | **Home Page**     | Get an overview and navigate features easily                                |
 | **Learning Hub**  | Input text, docs, or videos and get flashcards/notes instantly              |
+| **Notes**         | Create handwritten-style notes with AI-generated flowcharts (PDF export)    |
 | **Quiz Arena**    | Create, host, or join real-time quizzes                                     |
 | **Flowcharts**    | Build and download flowcharts from content                                 |
 | **YouTube Tools** | Paste URLs to generate notes and questions from video content               |

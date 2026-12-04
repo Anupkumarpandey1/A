@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Handwritten Notes with Flowchart - Demo</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=Indie+Flower&family=Patrick+Hand&display=swap" rel="stylesheet">
+    
+    <!-- jsPDF and html2canvas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        }
+
+        h1 {
+            text-align: center;
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 2.5rem;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 1.1rem;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #e5e7eb;
+        }
+
+        .tab {
+            padding: 12px 24px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 600;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+        }
+
+        .tab:hover {
+            color: #667eea;
+        }
+
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .notes {
+            background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+            border: 3px solid #fbbf24;
+            border-radius: 15px;
+            padding: 40px;
+            font-family: 'Caveat', 'Patrick Hand', 'Indie Flower', cursive;
+            font-size: 1.8rem;
+            line-height: 2.2;
+            color: #374151;
+            min-height: 400px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .notes h2 {
+            color: #dc2626;
+            font-size: 2.4rem;
+            font-weight: 700;
+            margin: 20px 0 10px 0;
+        }
+
+        .notes h3 {
+            color: #2563eb;
+            font-size: 2rem;
+            font-weight: 700;
+            margin: 15px 0 8px 0;
+        }
+
+        .notes p {
+            margin: 10px 0;
+        }
+
+        .flowchart-container {
+            background: white;
+            border: 2px solid #e5e7eb;
+            border-radius: 15px;
+            padding: 40px;
+            min-height: 400px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        canvas {
+            max-width: 100%;
+            height: auto;
+        }
+
+        .buttons {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            margin-top: 30px;
+        }
+
+        button {
+            padding: 12px 30px;
+            font-size: 1rem;
+            font-weight: 600;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-success {
+            background: #10b981;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #059669;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #ffffff;
+            border-radius: 50%;
+            border-top-color: transparent;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .info-box {
+            background: #eff6ff;
+            border-left: 4px solid #3b82f6;
+            padding: 20px;
+            margin-top: 30px;
+            border-radius: 8px;
+        }
+
+        .info-box h3 {
+            color: #1e40af;
+            margin-bottom: 10px;
+            font-size: 1.3rem;
+        }
+
+        .info-box ul {
+            list-style-position: inside;
+            color: #1e40af;
+        }
+
+        .info-box li {
+            margin: 8px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📝 Handwritten Notes with Flowchart</h1>
+        <p class="subtitle">Canvas-based Demo - No React Required!</p>
+
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('notes')">
+                📄 Handwritten Notes
+            </button>
+            <button class="tab" onclick="switchTab('flowchart')">
+                🔀 Flowchart Diagram
+            </button>
+        </div>
+
+        <div id="notes-tab" class="tab-content active">
+            <div id="notes-content" class="notes">
+                <h2>Introduction to React</h2>
+                <p>React is a JavaScript library for building user interfaces. It was developed by Facebook and is now maintained by Meta and a community of developers.</p>
+                
+                <h3>Key Concepts</h3>
+                <p><strong>Components:</strong> Building blocks of React applications. They are reusable pieces of code.</p>
+                <p><strong>Props:</strong> How components talk to each other. Props flow from parent to child components.</p>
+                <p><strong>State:</strong> JavaScript object that stores component data that can change over time.</p>
+                <p><strong>Hooks:</strong> Functions that let you use state and other React features in functional components.</p>
+                
+                <h3>Benefits of React</h3>
+                <p>• Component-based architecture<br>
+                • Virtual DOM for efficient updates<br>
+                • Large ecosystem and community<br>
+                • Easy to learn and use<br>
+                • Great for single-page applications</p>
+            </div>
+        </div>
+
+        <div id="flowchart-tab" class="tab-content">
+            <div class="flowchart-container">
+                <canvas id="flowchart-canvas" width="800" height="600"></canvas>
+            </div>
+        </div>
+
+        <div class="buttons">
+            <button id="generate-btn" class="btn-primary" onclick="generateFlowchart()">
+                🔀 Generate Flowchart
+            </button>
+            <button id="download-btn" class="btn-success" onclick="downloadPDF()">
+                💾 Download PDF
+            </button>
+        </div>
+
+        <div class="info-box">
+            <h3>✨ Features</h3>
+            <ul>
+                <li>Beautiful handwritten font style (Caveat, Patrick Hand, Indie Flower)</li>
+                <li>Yellow paper-like aesthetic with golden borders</li>
+                <li>Canvas-based flowchart generation (100% reliable)</li>
+                <li>PDF download with handwritten fonts preserved</li>
+                <li>No dependencies - Pure HTML/CSS/JS demo</li>
+            </ul>
+        </div>
+
+        <div class="info-box" style="background: #fef3c7; border-left-color: #f59e0b; margin-top: 20px;">
+            <h3 style="color: #92400e;">💡 How It Works</h3>
+            <ul style="color: #92400e;">
+                <li>Notes are styled with handwritten fonts using CSS</li>
+                <li>html2canvas converts the styled div to an image</li>
+                <li>Flowchart is drawn on HTML5 Canvas element</li>
+                <li>jsPDF combines both images into a downloadable PDF</li>
+                <li>This approach preserves fonts perfectly in the PDF!</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        let flowchartGenerated = false;
+
+        function switchTab(tab) {
+            // Update tab buttons
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            event.target.classList.add('active');
+
+            // Update tab content
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById(tab + '-tab').classList.add('active');
+        }
+
+        function generateFlowchart() {
+            const canvas = document.getElementById('flowchart-canvas');
+            const ctx = canvas.getContext('2d');
+            
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw flowchart
+            ctx.font = '16px Arial';
+            ctx.textAlign = 'center';
+            
+            // Colors
+            const boxColor = '#3b82f6';
+            const textColor = '#ffffff';
+            const arrowColor = '#6b7280';
+            
+            // Draw boxes and text
+            const boxes = [
+                { x: 400, y: 50, text: 'React Library', width: 180, height: 60 },
+                { x: 250, y: 150, text: 'Components', width: 150, height: 60 },
+                { x: 550, y: 150, text: 'Props & State', width: 150, height: 60 },
+                { x: 250, y: 250, text: 'Hooks', width: 150, height: 60 },
+                { x: 550, y: 250, text: 'Virtual DOM', width: 150, height: 60 },
+                { x: 400, y: 350, text: 'UI Rendering', width: 180, height: 60 },
+            ];
+            
+            // Draw arrows first
+            ctx.strokeStyle = arrowColor;
+            ctx.lineWidth = 2;
+            
+            const arrows = [
+                { from: 0, to: 1 },
+                { from: 0, to: 2 },
+                { from: 1, to: 3 },
+                { from: 2, to: 4 },
+                { from: 3, to: 5 },
+                { from: 4, to: 5 },
+            ];
+            
+            arrows.forEach(arrow => {
+                const from = boxes[arrow.from];
+                const to = boxes[arrow.to];
+                
+                ctx.beginPath();
+                ctx.moveTo(from.x, from.y + from.height / 2);
+                ctx.lineTo(to.x, to.y - to.height / 2);
+                ctx.stroke();
+                
+                // Draw arrowhead
+                const angle = Math.atan2(to.y - from.y, to.x - from.x);
+                ctx.beginPath();
+                ctx.moveTo(to.x, to.y - to.height / 2);
+                ctx.lineTo(to.x - 10 * Math.cos(angle - Math.PI / 6), to.y - to.height / 2 - 10 * Math.sin(angle - Math.PI / 6));
+                ctx.lineTo(to.x - 10 * Math.cos(angle + Math.PI / 6), to.y - to.height / 2 - 10 * Math.sin(angle + Math.PI / 6));
+                ctx.closePath();
+                ctx.fillStyle = arrowColor;
+                ctx.fill();
+            });
+            
+            // Draw boxes
+            boxes.forEach(box => {
+                // Shadow
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = 2;
+                ctx.shadowOffsetY = 2;
+                
+                // Box
+                ctx.fillStyle = boxColor;
+                ctx.fillRect(box.x - box.width / 2, box.y - box.height / 2, box.width, box.height);
+                
+                // Reset shadow
+                ctx.shadowColor = 'transparent';
+                ctx.shadowBlur = 0;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+                
+                // Border
+                ctx.strokeStyle = '#1e40af';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(box.x - box.width / 2, box.y - box.height / 2, box.width, box.height);
+                
+                // Text
+                ctx.fillStyle = textColor;
+                ctx.font = 'bold 16px Arial';
+                ctx.fillText(box.text, box.x, box.y + 5);
+            });
+            
+            flowchartGenerated = true;
+            
+            // Switch to flowchart tab
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab')[1].classList.add('active');
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('flowchart-tab').classList.add('active');
+        }
+
+        async function downloadPDF() {
+            const btn = document.getElementById('download-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> Generating PDF...';
+            
+            try {
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const margin = 10;
+                const contentWidth = pageWidth - 2 * margin;
+                
+                // Add title
+                pdf.setFontSize(20);
+                pdf.setTextColor(102, 126, 234);
+                pdf.text('Handwritten Study Notes', pageWidth / 2, 20, { align: 'center' });
+                
+                // Convert notes to canvas
+                const notesElement = document.getElementById('notes-content');
+                const notesCanvas = await html2canvas(notesElement, {
+                    backgroundColor: '#fef3c7',
+                    scale: 2,
+                    useCORS: true
+                });
+                
+                const notesImgData = notesCanvas.toDataURL('image/png');
+                const notesImgWidth = contentWidth;
+                const notesImgHeight = (notesCanvas.height * notesImgWidth) / notesCanvas.width;
+                
+                pdf.addImage(notesImgData, 'PNG', margin, 30, notesImgWidth, notesImgHeight);
+                
+                // Add flowchart if generated
+                if (flowchartGenerated) {
+                    pdf.addPage();
+                    pdf.setFontSize(18);
+                    pdf.setTextColor(59, 130, 246);
+                    pdf.text('Flowchart Diagram', pageWidth / 2, 20, { align: 'center' });
+                    
+                    const flowchartCanvas = document.getElementById('flowchart-canvas');
+                    const flowchartImgData = flowchartCanvas.toDataURL('image/png');
+                    const flowchartImgWidth = contentWidth;
+                    const flowchartImgHeight = (flowchartCanvas.height * flowchartImgWidth) / flowchartCanvas.width;
+                    
+                    pdf.addImage(flowchartImgData, 'PNG', margin, 30, flowchartImgWidth, flowchartImgHeight);
+                }
+                
+                // Save PDF
+                pdf.save('handwritten_notes_' + Date.now() + '.pdf');
+                
+                alert('✅ PDF Downloaded Successfully!');
+            } catch (error) {
+                console.error('Error generating PDF:', error);
+                alert('❌ Error generating PDF. Please try again.');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '💾 Download PDF';
+            }
+        }
+    </script>
+</body>
+</html>

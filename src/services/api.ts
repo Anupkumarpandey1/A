@@ -14,8 +14,7 @@ import {
 
 // Candidate models in order of stability and performance
 const STABLE_GEMINI_MODELS = [
-  "gemini-flash-latest",
-  "gemini-3.8-flash"
+  "gemini-flash-latest"
 ];
 
 // Helper to make resilient Gemini API calls with automatic model fallbacks
@@ -61,28 +60,34 @@ export const callGeminiAPI = async (prompt: string): Promise<string> => {
 export const safeParseJSON = <T>(text: string, fallback: T): T => {
   if (!text) return fallback;
 
+  // Clean markdown block wrappers if present
+  let cleanText = text.trim();
+  if (cleanText.startsWith('```')) {
+    cleanText = cleanText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+
   // 1. Try direct parse
   try {
-    return JSON.parse(text);
+    return JSON.parse(cleanText);
   } catch (_) { }
 
   // 2. Try extracting JSON array [ ... ]
-  const arrayStart = text.indexOf('[');
-  const arrayEnd = text.lastIndexOf(']');
+  const arrayStart = cleanText.indexOf('[');
+  const arrayEnd = cleanText.lastIndexOf(']');
   if (arrayStart !== -1 && arrayEnd > arrayStart) {
     try {
-      return JSON.parse(text.substring(arrayStart, arrayEnd + 1));
+      return JSON.parse(cleanText.substring(arrayStart, arrayEnd + 1));
     } catch (e) {
       console.warn("Array JSON extraction failed:", e);
     }
   }
 
   // 3. Try extracting JSON object { ... }
-  const objStart = text.indexOf('{');
-  const objEnd = text.lastIndexOf('}');
+  const objStart = cleanText.indexOf('{');
+  const objEnd = cleanText.lastIndexOf('}');
   if (objStart !== -1 && objEnd > objStart) {
     try {
-      return JSON.parse(text.substring(objStart, objEnd + 1));
+      return JSON.parse(cleanText.substring(objStart, objEnd + 1));
     } catch (e) {
       console.warn("Object JSON extraction failed:", e);
     }
@@ -91,86 +96,9 @@ export const safeParseJSON = <T>(text: string, fallback: T): T => {
   return fallback;
 };
 
-// Fallback flashcard generator when API is unavailable or high demand
-const createFallbackFlashcards = (text: string): FlashcardItem[] => {
-  const topic = text.trim();
-  const title = topic.length > 40 ? topic.substring(0, 40) + "..." : topic;
-
-  return [
-    {
-      id: `card-${Date.now()}-1`,
-      question: `What is the core definition of ${title}?`,
-      answer: `${title} encompasses fundamental concepts, algorithms, and practical techniques essential for structured problem solving.`
-    },
-    {
-      id: `card-${Date.now()}-2`,
-      question: `What are the primary components of ${title}?`,
-      answer: `Key components include data organization, computational efficiency, algorithmic trade-offs, and optimization strategies.`
-    },
-    {
-      id: `card-${Date.now()}-3`,
-      question: `Why is ${title} important in computing?`,
-      answer: `It provides the methodology to analyze time/space complexity, reduce resource overhead, and build scalable systems.`
-    },
-    {
-      id: `card-${Date.now()}-4`,
-      question: `What are common practical applications of ${title}?`,
-      answer: `Applications include database indexing, search engines, network routing algorithms, and system optimization.`
-    },
-    {
-      id: `card-${Date.now()}-5`,
-      question: `How should one approach mastering ${title}?`,
-      answer: `Mastery requires understanding core theoretical principles, practicing implementation, and analyzing complexity (Big O).`
-    }
-  ];
-};
-
-// Fallback notes generator when API is unavailable or high demand
-const createFallbackNotes = (text: string): NotesItem[] => {
-  const topic = text.trim();
-  const title = topic.length > 40 ? topic.substring(0, 40) + "..." : topic;
-
-  return [
-    {
-      id: `note-${Date.now()}-1`,
-      title: `Overview & Fundamentals of ${title}`,
-      content: `${title} forms a foundational topic. Understanding its core abstractions enables efficient problem solving and logical design.`
-    },
-    {
-      id: `note-${Date.now()}-2`,
-      title: `Core Architecture & Mechanics`,
-      content: `The primary framework of ${title} centers on optimal resource management, modular structure, and performance efficiency.`
-    },
-    {
-      id: `note-${Date.now()}-3`,
-      title: `Best Practices & Trade-offs`,
-      content: `When implementing solutions in ${title}, evaluate time vs space complexity trade-offs and ensure robust test coverage.`
-    }
-  ];
-};
-
-// Fallback quiz generator when API is unavailable or high demand
-const createFallbackQuiz = (text: string, numQuestions: number): QuizQuestion[] => {
-  const topic = text.trim();
-  const title = topic.length > 30 ? topic.substring(0, 30) + "..." : topic;
-
-  return Array.from({ length: numQuestions }, (_, i) => ({
-    id: `question-${Date.now()}-${i}`,
-    question: `Which statement accurately describes core principle #${i + 1} of ${title}?`,
-    options: [
-      `Efficient approach for organizing and processing ${title} systematically`,
-      `A redundant method that increases time complexity unnecessarily`,
-      `An obsolete framework not applicable to modern computing`,
-      `None of the above`
-    ],
-    correctAnswer: `Efficient approach for organizing and processing ${title} systematically`
-  }));
-};
-
 // Function to generate quiz questions from text
 export const generateQuiz = async (text: string, numQuestions: number = 5): Promise<QuizQuestion[]> => {
-  try {
-    const prompt = `Generate ${numQuestions} multiple-choice quiz questions based on the following content. 
+  const prompt = `Generate ${numQuestions} multiple-choice quiz questions based on the following content. 
 Format your response as a JSON array of objects, where each object has these properties:
 - "id": a unique string identifier
 - "question": the question text
@@ -179,85 +107,70 @@ Format your response as a JSON array of objects, where each object has these pro
 
 Keep questions clear and focused. Content: ${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
-    const questions = safeParseJSON<any[]>(generatedText, []);
+  const generatedText = await callGeminiAPI(prompt);
+  const questions = safeParseJSON<any[]>(generatedText, []);
 
-    if (Array.isArray(questions) && questions.length > 0) {
-      return questions.map((question: any, index: number) => ({
-        ...question,
-        id: question.id || `question-${Date.now()}-${index}`,
-        question: question.question || `Question ${index + 1}`,
-        options: Array.isArray(question.options) ? question.options : ["Option A", "Option B", "Option C", "Option D"],
-        correctAnswer: question.correctAnswer || (question.options ? question.options[0] : "Option A")
-      }));
-    }
-    return createFallbackQuiz(text, numQuestions);
-  } catch (error) {
-    console.warn("Using smart fallback quiz due to API constraint:", error);
-    return createFallbackQuiz(text, numQuestions);
+  if (Array.isArray(questions) && questions.length > 0) {
+    return questions.map((question: any, index: number) => ({
+      ...question,
+      id: question.id || `question-${Date.now()}-${index}`,
+      question: question.question || `Question ${index + 1}`,
+      options: Array.isArray(question.options) ? question.options : ["Option A", "Option B", "Option C", "Option D"],
+      correctAnswer: question.correctAnswer || (question.options ? question.options[0] : "Option A")
+    }));
   }
+
+  throw new Error("Gemini API did not return valid quiz data.");
 };
 
 // Function to generate flashcards from text
 export const generateFlashcards = async (text: string): Promise<FlashcardItem[]> => {
-  try {
-    const prompt = `Generate 5-10 flashcards based on the following content. Extract the most important concepts and key points. Format your response as a JSON array of objects with "question" (or "front") and "answer" (or "back") keys. Keep questions focused and concise. Text: ${text}`;
+  const prompt = `Generate 5-10 flashcards based on the following content. Extract the most important concepts and key points. Format your response as a JSON array of objects with "question" (or "front") and "answer" (or "back") keys. Keep questions focused and concise. Text: ${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
-    const flashcards = safeParseJSON<any[]>(generatedText, []);
+  const generatedText = await callGeminiAPI(prompt);
+  const flashcards = safeParseJSON<any[]>(generatedText, []);
 
-    if (Array.isArray(flashcards) && flashcards.length > 0) {
-      return flashcards.map((card: any, index: number) => ({
-        id: `card-${Date.now()}-${index}`,
-        question: card.question || card.front || card.concept || `Concept ${index + 1}`,
-        answer: card.answer || card.back || card.definition || "Key detail regarding this topic.",
-      }));
-    }
-    return createFallbackFlashcards(text);
-  } catch (error) {
-    console.warn("Using smart fallback flashcards due to API constraint:", error);
-    return createFallbackFlashcards(text);
+  if (Array.isArray(flashcards) && flashcards.length > 0) {
+    return flashcards.map((card: any, index: number) => ({
+      id: `card-${Date.now()}-${index}`,
+      question: card.question || card.front || card.concept || `Concept ${index + 1}`,
+      answer: card.answer || card.back || card.definition || "Key detail regarding this topic.",
+    }));
   }
+
+  throw new Error("Gemini API did not return valid flashcards data.");
 };
 
 // Function to generate study notes from text
 export const generateNotes = async (text: string): Promise<NotesItem[]> => {
-  try {
-    const prompt = `Create concise summary notes based on the following content. Format your response as a JSON array of objects with "title" and "content" keys. Break down the content into 3-5 main topics or concepts. Text: ${text}`;
+  const prompt = `Create concise summary notes based on the following content. Format your response as a JSON array of objects with "title" and "content" keys. Break down the content into 3-5 main topics or concepts. Text: ${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
-    const notes = safeParseJSON<any[]>(generatedText, []);
+  const generatedText = await callGeminiAPI(prompt);
+  const notes = safeParseJSON<any[]>(generatedText, []);
 
-    if (Array.isArray(notes) && notes.length > 0) {
-      return notes.map((note: any, index: number) => ({
-        id: `note-${Date.now()}-${index}`,
-        title: note.title || `Topic ${index + 1}`,
-        content: note.content || note.summary || "",
-      }));
-    }
-    return createFallbackNotes(text);
-  } catch (error) {
-    console.warn("Using smart fallback notes due to API constraint:", error);
-    return createFallbackNotes(text);
+  if (Array.isArray(notes) && notes.length > 0) {
+    return notes.map((note: any, index: number) => ({
+      id: `note-${Date.now()}-${index}`,
+      title: note.title || `Topic ${index + 1}`,
+      content: note.content || note.summary || "",
+    }));
   }
+
+  throw new Error("Gemini API did not return valid notes data.");
 };
 
 // Function to generate keywords/key points from text for use in flashcards and flowcharts
 export const generateKeyPoints = async (text: string): Promise<string[]> => {
-  try {
-    const prompt = `Extract 5-8 key points from the following content. Format your response as a JSON array of strings. Text: ${text}`;
+  const prompt = `Extract 5-8 key points from the following content. Format your response as a JSON array of strings. Text: ${text}`;
 
-    const generatedText = await callGeminiAPI(prompt);
-    const points = safeParseJSON<string[]>(generatedText, []);
+  const generatedText = await callGeminiAPI(prompt);
+  const points = safeParseJSON<string[]>(generatedText, []);
 
-    if (Array.isArray(points) && points.length > 0) {
-      return points;
-    }
-    return [text];
-  } catch (error) {
-    console.error("Error generating key points:", error);
-    return [text];
+  if (Array.isArray(points) && points.length > 0) {
+    return points;
   }
+
+  throw new Error("Gemini API did not return valid key points.");
 };
 
 // Create a new quiz session

@@ -11,6 +11,7 @@ import LearningHub from "./pages/LearningHub";
 import Quizzes from "./pages/Quizzes";
 import Flowcharts from "./pages/Flowcharts";
 import YouTubeFlowchart from "./pages/YouTubeFlowchart";
+import Notes from "./pages/Notes";
 import JoinQuiz from "./pages/JoinQuiz";
 import HostQuiz from "./pages/HostQuiz";
 import PlayQuiz from "./pages/PlayQuiz";
@@ -40,6 +41,7 @@ const App = () => {
                 <Route path="/quizzes" element={<Quizzes />} />
                 <Route path="/flowcharts" element={<Flowcharts />} />
                 <Route path="/youtube-tools" element={<YouTubeFlowchart />} />
+                <Route path="/notes" element={<Notes />} />
                 <Route path="/join" element={<JoinQuiz />} />
                 <Route path="/join/:sessionId" element={<JoinQuiz />} />
                 <Route path="/host/:sessionId" element={<HostQuiz />} />
