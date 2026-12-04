@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import mermaid from "mermaid";
-import { normalizeMermaid } from "@/lib/mermaidUtils";
+import { normalizeMermaid, handwrittenThemeVariables } from "@/lib/mermaidUtils";
+import { HANDWRITTEN_FONT_STACK, ensureHandwrittenFontLoaded } from "@/lib/handwrittenFont";
 import { Fullscreen, Minimize, Download, ArrowLeft, Move, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
@@ -271,9 +272,11 @@ const MermaidRenderer = ({ chart, className = "", title }: MermaidRendererProps)
       if (!containerRef.current) return;
 
       mermaid.initialize({
-        startOnLoad: true,
-        theme: "default",
+        startOnLoad: false,
+        theme: "base",
         securityLevel: "loose",
+        fontFamily: HANDWRITTEN_FONT_STACK,
+        themeVariables: handwrittenThemeVariables,
         flowchart: { 
           useMaxWidth: true,
           htmlLabels: true,
@@ -281,14 +284,6 @@ const MermaidRenderer = ({ chart, className = "", title }: MermaidRendererProps)
           rankSpacing: 100,
           nodeSpacing: 50,
         },
-        themeVariables: {
-          primaryColor: "#a855f7",
-          primaryTextColor: "#ffffff",
-          primaryBorderColor: "#c084fc",
-          lineColor: "#a855f7",
-          secondaryColor: "#f0abfc",
-          tertiaryColor: "#f5f5f5"
-        }
       });
       
       try {
@@ -300,7 +295,7 @@ const MermaidRenderer = ({ chart, className = "", title }: MermaidRendererProps)
         
         const processedChart = normalizeMermaid(chart);
         
-        mermaid.render(diagramId, processedChart).then(({ svg }) => {
+        ensureHandwrittenFontLoaded().then(() => mermaid.render(diagramId, processedChart)).then(({ svg }) => {
           if (containerRef.current) {
             containerRef.current.innerHTML = svg;
             

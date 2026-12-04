@@ -1,4 +1,22 @@
 import mermaid from "mermaid";
+import {
+  HANDWRITTEN_FONT_STACK,
+  ensureHandwrittenFontLoaded,
+  getHandwrittenFontFaceCss,
+} from "./handwrittenFont";
+
+/** Shared Mermaid theme: handwritten labels, soft notebook colours. */
+export const handwrittenThemeVariables = {
+  fontFamily: HANDWRITTEN_FONT_STACK,
+  fontSize: "20px",
+  primaryColor: "#fef3c7",
+  primaryTextColor: "#1f2937",
+  primaryBorderColor: "#f59e0b",
+  lineColor: "#2563eb",
+  secondaryColor: "#dbeafe",
+  tertiaryColor: "#ffffff",
+  edgeLabelBackground: "#ffffff",
+};
 
 export interface FlowNode {
   id: string;
@@ -75,11 +93,14 @@ let renderCounter = 0;
 
 /** Render Mermaid code to an SVG string (no HTML labels, so it can be rasterised). */
 export const renderMermaidSvg = async (code: string): Promise<string> => {
+  await ensureHandwrittenFontLoaded();
   mermaid.initialize({
     startOnLoad: false,
-    theme: "default",
+    theme: "base",
     securityLevel: "loose",
     htmlLabels: false,
+    fontFamily: HANDWRITTEN_FONT_STACK,
+    themeVariables: handwrittenThemeVariables,
     flowchart: { useMaxWidth: false, htmlLabels: false, curve: "basis" },
   });
   const id = `mermaid-export-${Date.now()}-${renderCounter++}`;
@@ -87,11 +108,13 @@ export const renderMermaidSvg = async (code: string): Promise<string> => {
   return svg;
 };
 
-/** Render Mermaid code to a PNG data URL with its pixel size. */
-export const renderMermaidPng = async (
-  code: string,
-  scale = 2
-): Promise<{ dataUrl: string; width: number; height: number }> => {
+/**
+ * Render Mermaid code to a self-contained SVG string (explicit size, handwritten
+ * font inlined), suitable for saving as a file or drawing onto a canvas.
+ */
+export const renderStandaloneSvg = async (
+  code: string
+): Promise<{ svg: string; width: number; height: number }> => {
   const svgString = await renderMermaidSvg(code);
   const doc = new DOMParser().parseFromString(svgString, "image/svg+xml");
   const svg = doc.documentElement;
@@ -108,7 +131,23 @@ export const renderMermaidPng = async (
   svg.removeAttribute("style");
   svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
 
-  const serialized = new XMLSerializer().serializeToString(svg);
+  // Inline the handwritten font: an SVG loaded as an <img> or opened as a file can't see page fonts.
+  const fontCss = await getHandwrittenFontFaceCss();
+  if (fontCss) {
+    const style = doc.createElementNS("http://www.w3.org/2000/svg", "style");
+    style.textContent = fontCss;
+    svg.insertBefore(style, svg.firstChild);
+  }
+
+  return { svg: new XMLSerializer().serializeToString(svg), width, height };
+};
+
+/** Render Mermaid code to a PNG data URL with its pixel size. */
+export const renderMermaidPng = async (
+  code: string,
+  scale = 2
+): Promise<{ dataUrl: string; width: number; height: number }> => {
+  const { svg: serialized, width, height } = await renderStandaloneSvg(code);
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {

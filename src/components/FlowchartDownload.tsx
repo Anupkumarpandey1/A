@@ -1,10 +1,11 @@
 
-import React, { useRef } from 'react';
+import React from 'react';
 import { Button } from "@/components/ui/button";
 import { FileDown, FileImage, Code } from "lucide-react";
 import { saveAs } from 'file-saver';
 import { FlowchartData } from '@/types/quizTypes';
 import { useToast } from "@/components/ui/use-toast";
+import { renderMermaidPng, renderStandaloneSvg } from "@/lib/mermaidUtils";
 
 interface FlowchartDownloadProps {
   flowchart: FlowchartData | null;
@@ -19,151 +20,47 @@ const FlowchartDownload: React.FC<FlowchartDownloadProps> = ({
 }) => {
   const { toast } = useToast();
 
-  const downloadAsSVG = () => {
-    if (!flowchartRef.current || !flowchart) {
-      toast({
-        title: "Download Failed",
-        description: "Could not find the flowchart to download.",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    const svgElement = flowchartRef.current.querySelector("svg");
-    if (!svgElement) {
-      toast({
-        title: "Download Failed",
-        description: "Could not find the SVG element.",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    const svgCopy = svgElement.cloneNode(true) as SVGElement;
-    svgCopy.setAttribute("width", "1200");
-    svgCopy.setAttribute("height", "800");
-    svgCopy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    
-    // Make svg self-contained by adding styles
-    const style = document.createElement('style');
-    style.textContent = `
-      .node rect, .node circle, .node ellipse, .node polygon, .cluster rect {
-        fill: #f0f9ff;
-        stroke: #93c5fd;
-        stroke-width: 1px;
-      }
-      .node.clickable {
-        cursor: pointer;
-      }
-      .arrowheadPath {
-        fill: #3b82f6;
-      }
-      .edgePath .path {
-        stroke: #3b82f6;
-        stroke-width: 2px;
-      }
-      .flowchart-label text {
-        fill: #1e40af;
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      }
-    `;
-    svgCopy.appendChild(style);
-    
-    const svgString = new XMLSerializer().serializeToString(svgCopy);
-    const blob = new Blob([svgString], { type: "image/svg+xml" });
-    
-    saveAs(blob, `${(title || flowchart.title || "flowchart").replace(/[^a-zA-Z0-9]/g, "_")}.svg`);
-    
+  const fileBase = () =>
+    (title || flowchart?.title || "flowchart").replace(/[^a-zA-Z0-9]/g, "_");
+
+  const notifyFailure = (error: unknown) => {
+    console.error("Flowchart download failed:", error);
     toast({
-      title: "Flowchart Downloaded",
-      description: "Your flowchart has been downloaded as SVG.",
+      title: "Download Failed",
+      description: "Could not render the flowchart for download.",
+      variant: "destructive",
     });
   };
 
-  const downloadAsPNG = () => {
-    if (!flowchartRef.current || !flowchart) {
+  // Rendered from the Mermaid source (not the on-screen SVG), with the
+  // handwritten font embedded, so the file looks right anywhere.
+  const downloadAsSVG = async () => {
+    if (!flowchart) return notifyFailure("No flowchart");
+    try {
+      const { svg } = await renderStandaloneSvg(flowchart.mermaidCode);
+      saveAs(new Blob([svg], { type: "image/svg+xml" }), `${fileBase()}.svg`);
       toast({
-        title: "Download Failed",
-        description: "Could not find the flowchart to download.",
-        variant: "destructive",
+        title: "Flowchart Downloaded",
+        description: "Your flowchart has been downloaded as SVG.",
       });
-      return;
+    } catch (error) {
+      notifyFailure(error);
     }
-    
-    const svgElement = flowchartRef.current.querySelector("svg");
-    if (!svgElement) {
+  };
+
+  const downloadAsPNG = async () => {
+    if (!flowchart) return notifyFailure("No flowchart");
+    try {
+      const png = await renderMermaidPng(flowchart.mermaidCode);
+      const blob = await (await fetch(png.dataUrl)).blob();
+      saveAs(blob, `${fileBase()}.png`);
       toast({
-        title: "Download Failed",
-        description: "Could not find the SVG element.",
-        variant: "destructive",
+        title: "Flowchart Downloaded",
+        description: "Your flowchart has been downloaded as PNG.",
       });
-      return;
+    } catch (error) {
+      notifyFailure(error);
     }
-    
-    const svgCopy = svgElement.cloneNode(true) as SVGElement;
-    svgCopy.setAttribute("width", "1200");
-    svgCopy.setAttribute("height", "800");
-    svgCopy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    
-    // Make svg self-contained by adding styles
-    const style = document.createElement('style');
-    style.textContent = `
-      .node rect, .node circle, .node ellipse, .node polygon, .cluster rect {
-        fill: #f0f9ff;
-        stroke: #93c5fd;
-        stroke-width: 1px;
-      }
-      .node.clickable {
-        cursor: pointer;
-      }
-      .arrowheadPath {
-        fill: #3b82f6;
-      }
-      .edgePath .path {
-        stroke: #3b82f6;
-        stroke-width: 2px;
-      }
-      .flowchart-label text {
-        fill: #1e40af;
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      }
-    `;
-    svgCopy.appendChild(style);
-    
-    const svgString = new XMLSerializer().serializeToString(svgCopy);
-    const svgBlob = new Blob([svgString], { type: "image/svg+xml" });
-    const url = URL.createObjectURL(svgBlob);
-    
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1200;
-      canvas.height = 800;
-      const ctx = canvas.getContext("2d");
-      
-      if (ctx) {
-        // Fill white background
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        
-        // Draw the SVG on the canvas
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        
-        canvas.toBlob((blob) => {
-          if (blob) {
-            saveAs(blob, `${(title || flowchart.title || "flowchart").replace(/[^a-zA-Z0-9]/g, "_")}.png`);
-            
-            toast({
-              title: "Flowchart Downloaded",
-              description: "Your flowchart has been downloaded as PNG.",
-            });
-          }
-        }, "image/png");
-      }
-      URL.revokeObjectURL(url);
-    };
-    
-    img.src = url;
   };
 
   const downloadSourceCode = () => {

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import html2canvas from "html2canvas";
 import MermaidRenderer from "@/components/MermaidRenderer";
 import { generateFlowchart as generateFlowchartData } from "@/services/flowchartService";
 import { renderMermaidPng } from "@/lib/mermaidUtils";
+import { ensureHandwrittenFontLoaded, registerHandwrittenFont } from "@/lib/handwrittenFont";
 
 interface NotesWithFlowchartProps {
   content: string;
@@ -64,8 +65,14 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
       const margin = 10;
       const contentWidth = pageWidth - 2 * margin;
 
+      // Handwritten font for headings; make sure the page font is ready for the notes screenshot
+      const font = await registerHandwrittenFont(pdf);
+      const headingScale = font === "helvetica" ? 1 : 1.4;
+      await ensureHandwrittenFontLoaded();
+
       // Add title
-      pdf.setFontSize(20);
+      pdf.setFont(font, "bold");
+      pdf.setFontSize(20 * headingScale);
       pdf.setTextColor(220, 38, 38); // Red color for title
       pdf.text(title, pageWidth / 2, 20, { align: "center" });
 
@@ -110,7 +117,8 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
       if (flowchartCode) {
         pdf.addPage();
 
-        pdf.setFontSize(18);
+        pdf.setFont(font, "bold");
+        pdf.setFontSize(18 * headingScale);
         pdf.setTextColor(37, 99, 235); // Blue color
         pdf.text("Flowchart Diagram", pageWidth / 2, 20, { align: "center" });
 
@@ -145,9 +153,40 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
     }
   };
 
+  const notesStyle: CSSProperties = {
+    background: "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)",
+    border: "3px solid #fbbf24",
+    borderRadius: "15px",
+    padding: "40px",
+    fontFamily: "'Caveat', 'Patrick Hand', 'Indie Flower', cursive",
+    fontSize: "1.8rem",
+    lineHeight: "2.2",
+    color: "#374151",
+    minHeight: "400px",
+    boxShadow: "0 4px 6px rgba(0, 0, 0, 0.1)",
+  };
+
+  const notesHtml = content
+    .replace(/\n\n/g, "</p><p>")
+    .replace(/\n/g, "<br/>")
+    .replace(/^/, "<p>")
+    .replace(/$/, "</p>")
+    .replace(/#{1,3}\s+(.+)/g, (match, text) => {
+      const level = match.split(" ")[0].length;
+      const color = level === 1 ? "#dc2626" : level === 2 ? "#2563eb" : "#059669";
+      const size = level === 1 ? "2.4rem" : level === 2 ? "2rem" : "1.9rem";
+      return `<h${level} style="color: ${color}; font-size: ${size}; font-weight: 700; margin: 20px 0 10px 0;">${text}</h${level}>`;
+    });
+
   return (
     <div className="container mx-auto py-6 px-4 max-w-6xl">
       <Card className="p-6 shadow-lg">
+        {/* Off-screen copy of the notes used for the PDF, so it works whichever tab is open */}
+        <div aria-hidden="true" style={{ position: "fixed", left: "-10000px", top: 0, width: "900px", pointerEvents: "none" }}>
+          <div ref={notesRef} className="notes-container" style={{ ...notesStyle, boxShadow: "none" }}>
+            <div dangerouslySetInnerHTML={{ __html: notesHtml }} />
+          </div>
+        </div>
         <div className="flex justify-between items-center mb-6">
           <h1 className="text-3xl font-bold text-purple-700">{title}</h1>
           <div className="flex gap-3">
@@ -203,37 +242,8 @@ const NotesWithFlowchart = ({ content, title = "Study Notes" }: NotesWithFlowcha
           </TabsList>
 
           <TabsContent value="notes">
-            <div
-              ref={notesRef}
-              className="notes-container"
-              style={{
-                background: "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)",
-                border: "3px solid #fbbf24",
-                borderRadius: "15px",
-                padding: "40px",
-                fontFamily: "'Caveat', 'Patrick Hand', 'Indie Flower', cursive",
-                fontSize: "1.8rem",
-                lineHeight: "2.2",
-                color: "#374151",
-                minHeight: "400px",
-                boxShadow: "0 4px 6px rgba(0, 0, 0, 0.1)",
-              }}
-            >
-              <div
-                dangerouslySetInnerHTML={{
-                  __html: content
-                    .replace(/\n\n/g, "</p><p>")
-                    .replace(/\n/g, "<br/>")
-                    .replace(/^/, "<p>")
-                    .replace(/$/, "</p>")
-                    .replace(/#{1,3}\s+(.+)/g, (match, text) => {
-                      const level = match.split(" ")[0].length;
-                      const color = level === 1 ? "#dc2626" : level === 2 ? "#2563eb" : "#059669";
-                      const size = level === 1 ? "2.4rem" : level === 2 ? "2rem" : "1.9rem";
-                      return `<h${level} style="color: ${color}; font-size: ${size}; font-weight: 700; margin: 20px 0 10px 0;">${text}</h${level}>`;
-                    }),
-                }}
-              />
+            <div className="notes-container" style={notesStyle}>
+              <div dangerouslySetInnerHTML={{ __html: notesHtml }} />
             </div>
           </TabsContent>
 
